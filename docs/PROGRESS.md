@@ -1,6 +1,13 @@
 # Progress log
 
 ## 2026-12-16
+- Cloudflare Workers abandoned: new accounts hit `10034` even after email verification (Cloudflare API returns success but `email_verified` stays `false`). Railway OTP login also failed (`400 code incorrect or has expired`).
+- PythonAnywhere free Beginner account created (`savehub-user`), email confirmed.
+- Added `pythonanywhere/wsgi.py` (WSGI adapter around `server.Handler` + `HybridStorage` local disk with catbox fallback).
+- Migrated SQLite DB (checkpointed), icons and archives to `/home/savehub-user/savehub/data`.
+- Live backend deployed at `https://savehub.example.com`; smoke tested health, feed, icons, existing archive download, device auth, new upload/commit/download, delete.
+- Console `/switch/SaveHub/config.json` server URL switched to the PythonAnywhere HTTPS URL. Device key matches user `demo_eeb8e9` in migrated DB.
+- Added `tools/deploy_pythonanywhere.py` and `docs/PYTHONANYWHERE_DEPLOY.md`.
 - Discovery: console at 127.0.0.1:9021 (ns2mcp 0.4.0, firmware 23.0.1, 180 GB free SD). 77 installed titles, 209 saves. Checkpoint-hen.nro + Checkpoint data + hbmenu on SD.
 - Cloned Checkpoint reference; confirmed GPLv3 + additional terms 7.b/7.c; no code linked.
 - Backend `backend/server.py` written, tests `backend/test_api.py`: 11/11 pass (auth, upload/discover/download, duplicate rejection with identical bytes, sorting/search/tags, ratings, report+moderation, invalid/unsafe archives, checksum mismatch, icon, feed).

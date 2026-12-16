@@ -1,8 +1,12 @@
 # SaveHub Cloud Setup
 
-Two paths:
+**Current permanent host: PythonAnywhere** — see `docs/PYTHONANYWHERE_DEPLOY.md`.
+Live backend: `https://savehub.example.com` (free Beginner account, no card,
+persistent 512 MB disk, forced HTTPS). The console config already points there.
 
-- **Option A (no account, current):** backend on your PC + **catbox.moe** archive storage + **localtunnel** HTTPS tunnel.
+Older paths kept below for reference:
+
+- **Option A (no account, LAN only):** backend on your PC + **catbox.moe** archive storage + **localtunnel** HTTPS tunnel.
   - `tools\cloud_tunnel.ps1` starts backend with `SAVEHUB_STORAGE=catbox`, opens `https://<random>.loca.lt`, prints URL + health.
   - Set `SAVEHUB_STORAGE=catbox` in env when starting backend manually. Archives upload to `https://catbox.moe/user/api.php`
     (anonymous, 200 MB/file, permanent); `backend\data\objects\archives\_catbox_map.json` maps sha256 key -> catbox URL.
