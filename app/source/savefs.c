@@ -384,14 +384,21 @@ int savefs_mount(const SaveSlot* slot)
     attr.save_data_index = 0;
     FsFileSystem fs;
     Result rc;
+    bool ro_fallback = false;
     if (slot->type == FsSaveDataType_System || slot->type == FsSaveDataType_SystemBcat) {
         rc = fsOpenSaveDataFileSystemBySystemSaveDataId(&fs, (FsSaveDataSpaceId)slot->space, &attr);
     } else {
         rc = fsOpenSaveDataFileSystem(&fs, (FsSaveDataSpaceId)slot->space, &attr);
-        if (R_FAILED(rc)) rc = fsOpenReadOnlySaveDataFileSystem(&fs, (FsSaveDataSpaceId)slot->space, &attr);
+        if (R_FAILED(rc)) {
+            sh_log("savefs_mount: rw open failed rc=%08x, trying read-only", rc);
+            ro_fallback = true;
+            rc = fsOpenReadOnlySaveDataFileSystem(&fs, (FsSaveDataSpaceId)slot->space, &attr);
+        }
     }
-    if (R_FAILED(rc)) return -1;
-    if (fsdevMountDevice(SAVE_DEV, fs) < 0) { fsFsClose(&fs); return -2; }
+    if (R_FAILED(rc)) { sh_log("savefs_mount: open failed rc=%08x", rc); return -1; }
+    if (fsdevMountDevice(SAVE_DEV, fs) < 0) { sh_log("savefs_mount: mount failed"); fsFsClose(&fs); return -2; }
+    sh_log("savefs_mount: ok ro_fallback=%d type=%d space=%d size=%llu", (int)ro_fallback,
+           (int)slot->type, (int)slot->space, (unsigned long long)slot->size);
     g_mounted = true;
     return 0;
 }
@@ -463,7 +470,9 @@ static int copy_in_rec(const char* src_dir, const char* dst_dir, SaveProgressFn 
         struct stat st;
         if (stat(sp, &st) != 0) continue;
         if (S_ISDIR(st.st_mode)) {
-            mkdir(dp, 0777);
+            if (mkdir(dp, 0777) != 0 && errno != EEXIST) {
+                sh_log("copy_in_rec: mkdir failed path=%s errno=%d (%s)", dp, errno, strerror(errno));
+            }
             rc = copy_in_rec(sp, dp, fn, cur, total, depth + 1);
         } else if (S_ISREG(st.st_mode)) {
             if (fn) fn(e->d_name, *cur, total);
@@ -472,19 +481,25 @@ static int copy_in_rec(const char* src_dir, const char* dst_dir, SaveProgressFn 
             char* slash = strrchr(parent, '/');
             if (slash) { *slash = 0; sh_mkdir_p(parent); }
             FILE* in = fopen(sp, "rb");
-            if (!in) { rc = -1; break; }
+            if (!in) { sh_log("copy_in_rec: open src failed path=%s errno=%d", sp, errno); rc = -1; break; }
             FILE* out = fopen(dp, "wb");
-            if (!out) { fclose(in); rc = -1; break; }
+            if (!out) { sh_log("copy_in_rec: open dst failed path=%s errno=%d (%s)", dp, errno, strerror(errno)); fclose(in); rc = -1; break; }
             char buf[64 * 1024];
             size_t n;
+            uint64_t written = 0;
             while ((n = fread(buf, 1, sizeof buf, in)) > 0) {
-                if (fwrite(buf, 1, n, out) != n) { rc = -1; break; }
+                if (fwrite(buf, 1, n, out) != n) {
+                    sh_log("copy_in_rec: fwrite failed path=%s want=%u wrote=%llu errno=%d (%s)", dp,
+                           (unsigned)n, (unsigned long long)written, errno, strerror(errno));
+                    rc = -1; break;
+                }
+                written += n;
                 *cur += n;
                 if (fn) fn(e->d_name, *cur, total);
             }
-            if (ferror(in)) rc = -1;
+            if (ferror(in)) { sh_log("copy_in_rec: read error src=%s errno=%d", sp, errno); rc = -1; }
             fclose(in);
-            if (fclose(out) != 0) rc = -1;
+            if (fclose(out) != 0) { sh_log("copy_in_rec: fclose dst failed path=%s errno=%d (%s)", dp, errno, strerror(errno)); rc = -1; }
         }
     }
     closedir(d);
@@ -497,9 +512,11 @@ int savefs_restore(const SaveSlot* slot, const char* backup_dir, SaveProgressFn 
     uint64_t total = savefs_dir_size(backup_dir, NULL);
     uint64_t cur = 0;
     int rc = copy_in_rec(backup_dir, "save:/", fn, &cur, total, 0);
+    sh_log("savefs_restore: src=%s total=%llu copied=%llu copy_rc=%d", backup_dir,
+           (unsigned long long)total, (unsigned long long)cur, rc);
     int crc = savefs_unmount(true);
     if (rc != 0) return -3;
-    if (crc != 0) return -4;
+    if (crc != 0) { sh_log("savefs_restore: commit failed crc=%d", crc); return -4; }
     return 0;
 }
 

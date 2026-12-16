@@ -800,10 +800,8 @@ static void render_installed(void)
         int y = y0 + i * (row_h + 8);
         bool sel = (idx == g.title_sel);
         gfx_rrect(288, y, 952, row_h, 18, sel ? t->card_hi : t->card);
-        if (sel) {
-            gfx_fill(288, y + 14, 4, row_h - 28, t->accent);
-            title_icon(idx);
-        }
+        if (sel) gfx_fill(288, y + 14, 4, row_h - 28, t->accent);
+        title_icon(idx);
         int ix = 312;
         if (g.title_icons[idx].px) gfx_image_draw_round(&g.title_icons[idx], ix, y + 10, 68, 68, 14);
         else {
@@ -847,7 +845,7 @@ static void render_browse(void)
         gfx_rrect(288, y, 952, row_h, 16, sel ? t->card_hi : t->card);
         if (sel) gfx_fill(288, y + 12, 4, row_h - 24, t->accent);
         int ix = 306;
-        if (sel) game_icon(idx);
+        game_icon(idx);
         if (g.game_icons[idx].px) gfx_image_draw_round(&g.game_icons[idx], ix, y + 8, 58, 58, 14);
         else {
             gfx_rrect(ix, y + 8, 58, 58, 14, t->card_hi);
