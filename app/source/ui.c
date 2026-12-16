@@ -476,6 +476,30 @@ static BackupEntry* local_backup_at(const char* tid, int k)
     return NULL;
 }
 
+static int active_profile_index(void)
+{
+    if (g_cfg.profile_uid[0]) {
+        for (int i = 0; i < g.profile_count; i++) {
+            char hex[40];
+            savefs_uid_hex(&g.profiles[i].uid, hex, sizeof hex);
+            if (!strcmp(hex, g_cfg.profile_uid)) return i;
+        }
+    }
+    return 0;
+}
+
+static SaveSlot current_save_for_tid(const char* tid, int* prof_out)
+{
+    SaveSlot s;
+    memset(&s, 0, sizeof s);
+    int p = active_profile_index();
+    if (prof_out) *prof_out = p;
+    if (!g_cfg.profile_uid[0] || g.profile_count == 0 || !tid[0]) return s;
+    int ti = find_title(tid);
+    if (ti < 0) return s;
+    return savefs_find_save(strtoull(tid, NULL, 16), &g.profiles[p].uid);
+}
+
 /* ------------------------------------------------------------------------- */
 /* drawing primitives / chrome                                               */
 /* ------------------------------------------------------------------------- */
@@ -649,7 +673,7 @@ static void render_installed(void)
 {
     const Theme* t = &g.th;
     char sub[160];
-    snprintf(sub, sizeof sub, "%d installed titles  -  A: open  -  X: local backup  -  Y: share save", g.title_count);
+    snprintf(sub, sizeof sub, "%d installed titles  -  A: open game", g.title_count);
     draw_header("Installed Games", sub);
     int y0 = 136, row_h = 88, visible = 6;
     if (g.title_count == 0) {
@@ -787,34 +811,54 @@ static void render_game(void)
 
     /* ---- Local saves section ---- */
     bool sec0 = (g.game_section == 0);
+    int cur_prof = active_profile_index();
+    SaveSlot cur_slot = current_save_for_tid(g.cur_tid, &cur_prof);
+    int ltotal = 1 + lb_count; /* row 0 = current console save, rest = backups */
     gfx_fill(300, 138, 8, 8, sec0 ? t->accent : t->stroke);
     gfx_text(318, 130, FONT_SMALL, "LOCAL SAVES", sec0 ? t->text : t->muted);
-    gfx_text(1040, 130, FONT_SMALL, "A restore", t->muted);
+    gfx_text(760, 130, FONT_SMALL, "A backup/restore  -  X backup now  -  Y upload", t->muted);
     int ly0 = 158, lrow_h = 80, lvisible = 2;
-    if (lb_count == 0) {
-        gfx_rrect(288, ly0, 952, lrow_h, 16, t->card);
-        gfx_text(316, ly0 + 26, FONT_SMALL, "No local backups for this game yet. Make one from Installed Games (X).", t->muted);
-    } else {
-        if (g.lb_sel < g.lb_scroll) g.lb_scroll = g.lb_sel;
-        if (g.lb_sel >= g.lb_scroll + lvisible) g.lb_scroll = g.lb_sel - lvisible + 1;
-        for (int i = 0; i < lvisible; i++) {
-            int idx = g.lb_scroll + i;
-            BackupEntry* b = local_backup_at(g.cur_tid, idx);
-            if (!b) break;
-            int y = ly0 + i * (lrow_h + 8);
-            bool sel = sec0 && idx == g.lb_sel;
-            gfx_rrect(288, y, 952, lrow_h, 16, sel ? t->card_hi : t->card);
+    if (g.lb_sel >= ltotal) g.lb_sel = ltotal - 1;
+    if (g.lb_sel < g.lb_scroll) g.lb_scroll = g.lb_sel;
+    if (g.lb_sel >= g.lb_scroll + lvisible) g.lb_scroll = g.lb_sel - lvisible + 1;
+    for (int i = 0; i < lvisible; i++) {
+        int idx = g.lb_scroll + i;
+        if (idx >= ltotal) break;
+        int y = ly0 + i * (lrow_h + 8);
+        bool sel = sec0 && idx == g.lb_sel;
+        gfx_rrect(288, y, 952, lrow_h, 16, sel ? t->card_hi : t->card);
             if (sel) gfx_fill(288, y + 12, 4, lrow_h - 24, t->accent);
+        if (idx == 0) {
+            char nm[64];
+            sh_strcpy(nm, sizeof nm, g.profile_count > 0 ? g.profiles[cur_prof].nickname : "Console");
+            char line[200];
+            if (cur_slot.valid) {
+                char sz[32];
+                sh_human_size(cur_slot.size, sz, sizeof sz);
+                snprintf(line, sizeof line, "Current save  -  %s  -  %s", nm, sz);
+                gfx_text_ellipsis(312, y + 10, 620, FONT_BODY, line, t->text);
+                gfx_text(312, y + 44, FONT_SMALL, "Live save data on this console. A: backup now  -  Y: upload", t->muted);
+                draw_pill(1040, y + 22, "current save", t->card, t->success);
+            } else {
+                gfx_text_ellipsis(312, y + 10, 620, FONT_BODY, "Current save  -  no save data", t->muted);
+                snprintf(line, sizeof line, "No save data for %s. Launch the game once first.", nm);
+                gfx_text_ellipsis(312, y + 44, 620, FONT_SMALL, line, t->muted);
+                draw_pill(1040, y + 22, "no save yet", t->card, t->muted);
+            }
+        } else {
+            BackupEntry* b = local_backup_at(g.cur_tid, idx - 1);
+            if (!b) break;
             gfx_text_ellipsis(312, y + 10, 580, FONT_BODY, b->name, t->text);
             char sz[32];
             sh_human_size(b->size, sz, sizeof sz);
             char meta[160];
             snprintf(meta, sizeof meta, "%s  -  %s", sz, b->external ? "Checkpoint" : "SaveHub backup");
             gfx_text(312, y + 44, FONT_SMALL, meta, t->muted);
-            draw_pill(1040, y + 22, "A  Restore", t->card, t->accent2);
+            draw_pill(980, y + 22, "A  Restore", t->card, t->accent2);
+            draw_pill(1120, y + 22, "Y  Upload", t->card, t->accent2);
         }
-        draw_scrollbar(1248, ly0, lvisible * (lrow_h + 8), lb_count, lvisible, g.lb_scroll);
     }
+    draw_scrollbar(1248, ly0, lvisible * (lrow_h + 8), ltotal, lvisible, g.lb_scroll);
 
     /* ---- Community saves section ---- */
     bool sec1 = (g.game_section == 1);
@@ -827,7 +871,7 @@ static void render_game(void)
     int y0 = 380, row_h = 90, visible = 3;
     if (g.save_count == 0) {
         gfx_rrect(288, y0, 952, row_h, 16, t->card);
-        gfx_text(316, y0 + 30, FONT_SMALL, "No community saves for this game yet. Share yours with Y from Installed Games.", t->muted);
+        gfx_text(316, y0 + 30, FONT_SMALL, "No community saves for this game yet. Back up and upload yours with Y on Local Saves.", t->muted);
     } else {
         if (g.save_sel < g.save_scroll) g.save_scroll = g.save_sel;
         if (g.save_sel >= g.save_scroll + visible) g.save_scroll = g.save_sel - visible + 1;
@@ -1725,13 +1769,6 @@ static bool handle_content_input(u64 down)
                 if (down & HidNpadButton_Up) g.title_sel = (g.title_sel + g.title_count - 1) % g.title_count;
                 if (down & HidNpadButton_Down) g.title_sel = (g.title_sel + 1) % g.title_count;
                 if (down & HidNpadButton_A) open_game_library(g.titles[g.title_sel].id, g.titles[g.title_sel].name);
-                if (down & HidNpadButton_X) {
-                    if (g.profile_count == 0) { toast("No console profiles found."); return true; }
-                    char dir[512];
-                    if (make_backup_for_title(g.title_sel, 0, dir, sizeof dir)) toast("Local backup created.");
-                    else toast(g.rs_msg);
-                }
-                if (down & HidNpadButton_Y) upload_begin(g.title_sel);
             }
             return true;
         case SC_BROWSE:
@@ -1782,17 +1819,47 @@ static bool handle_content_input(u64 down)
             return true;
         case SC_GAME: {
             int lb_count = backups_for(g.cur_tid);
+            int ltotal = 1 + lb_count;
             if (down & HidNpadButton_Left) { if (g.game_section == 1) g.game_section = 0; }
             if (down & HidNpadButton_Right) { if (g.game_section == 0) g.game_section = 1; }
             if (g.game_section == 0) {
-                if (lb_count > 0) {
-                    if (down & HidNpadButton_Up) g.lb_sel = (g.lb_sel + lb_count - 1) % lb_count;
-                    if (down & HidNpadButton_Down) g.lb_sel = (g.lb_sel + 1) % lb_count;
-                    if (down & HidNpadButton_A) {
-                        BackupEntry* b = local_backup_at(g.cur_tid, g.lb_sel);
+                if (down & HidNpadButton_Up) g.lb_sel = (g.lb_sel + ltotal - 1) % ltotal;
+                if (down & HidNpadButton_Down) g.lb_sel = (g.lb_sel + 1) % ltotal;
+                if (g.lb_sel >= ltotal) g.lb_sel = 0;
+                int ti = find_title(g.cur_tid);
+                if (down & HidNpadButton_X) {
+                    if (ti < 0) { toast("Game is not installed on this console."); return true; }
+                    if (g.profile_count == 0) { toast("No console profiles found."); return true; }
+                    char dir[512];
+                    if (make_backup_for_title(ti, active_profile_index(), dir, sizeof dir)) toast("Local backup created.");
+                    else toast(g.rs_msg);
+                }
+                if (down & HidNpadButton_A) {
+                    if (g.lb_sel == 0) {
+                        if (ti < 0) { toast("Game is not installed on this console."); return true; }
+                        if (g.profile_count == 0) { toast("No console profiles found."); return true; }
+                        char dir[512];
+                        if (make_backup_for_title(ti, active_profile_index(), dir, sizeof dir)) toast("Local backup created.");
+                        else toast(g.rs_msg);
+                    } else {
+                        BackupEntry* b = local_backup_at(g.cur_tid, g.lb_sel - 1);
                         if (b) {
                             if (g.profile_count == 0) { toast("No console profiles found."); return true; }
                             start_restore_common(1, b->title_id, b->game_name, b->name, "", "", 0, b->path);
+                        }
+                    }
+                }
+                if (down & HidNpadButton_Y) {
+                    if (ti < 0) { toast("Game is not installed on this console."); return true; }
+                    if (g.lb_sel == 0) {
+                        upload_begin(ti);
+                    } else {
+                        BackupEntry* b = local_backup_at(g.cur_tid, g.lb_sel - 1);
+                        if (b) {
+                            if (b->external) { toast("Checkpoint backups are read-only here."); return true; }
+                            upload_begin(ti);
+                            sh_strcpy(g.up_dir, sizeof g.up_dir, b->path);
+                            g.up_step = 2;
                         }
                     }
                 }
