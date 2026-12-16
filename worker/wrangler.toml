@@ -8,7 +8,7 @@ compatibility_date = "2026-12-16"
 [[d1_databases]]
 binding = "DB"
 database_name = "savehub-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "<your-d1-database-id>"
 
 [observability]
 enabled = true
