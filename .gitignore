@@ -28,3 +28,17 @@ seed.py
 # python
 __pycache__/
 *.pyc
+
+# switch1 build artifacts
+app/build_switch1/
+app/savehub_switch1.elf
+app/savehub_switch1.nro
+app/savehub_switch1.nacp
+app/savehub_switch1.map
+
+# local test artifacts
+app/*.exe
+shot.jpg
+shot.png
+NUL
+worker/pages-test/
