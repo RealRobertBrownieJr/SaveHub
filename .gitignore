@@ -19,6 +19,7 @@ backend/server.err
 # reference clones / local tools
 reference/
 tools/*.exe
+tunnel_url.txt
 seed.py
 
 # python

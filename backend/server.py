@@ -402,10 +402,101 @@ class R2Storage:
             pass
 
 
+class CatboxStorage:
+    """Anonymous catbox.moe storage (no account). Key -> URL map is kept in a JSON file."""
+
+    API = "https://catbox.moe/user/api.php"
+    MAP_NAME = "_catbox_map.json"
+
+    def __init__(self, root: str):
+        self.root = root
+        os.makedirs(root, exist_ok=True)
+        self.map_path = os.path.join(root, self.MAP_NAME)
+        self.lock = threading.Lock()
+
+    def _load_map(self) -> dict:
+        try:
+            with open(self.map_path, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+
+    def _save_map(self, m: dict):
+        tmp = self.map_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(m, f)
+        os.replace(tmp, self.map_path)
+
+    def put_archive(self, key: str, src_path: str):
+        with self.lock:
+            m = self._load_map()
+            if key in m:
+                try:
+                    os.remove(src_path)
+                except OSError:
+                    pass
+                return
+        boundary = "----SaveHub" + secrets.token_hex(8)
+        filename = os.path.basename(key)
+        with open(src_path, "rb") as f:
+            data = f.read()
+        parts = [
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"reqtype\"\r\n\r\nfileupload\r\n".encode(),
+            (f"--{boundary}\r\nContent-Disposition: form-data; name=\"fileToUpload\"; filename=\"{filename}\"\r\n"
+             f"Content-Type: application/zip\r\n\r\n").encode() + data + b"\r\n",
+            f"--{boundary}--\r\n".encode(),
+        ]
+        body = b"".join(parts)
+        req = urllib.request.Request(
+            self.API, data=body, method="POST",
+            headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+                "User-Agent": "SaveHub/1.0",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=120) as resp:
+            url = resp.read().decode("utf-8", "replace").strip()
+        if not url.startswith("https://files.catbox.moe/"):
+            raise RuntimeError(f"catbox upload failed: {url[:200]}")
+        with self.lock:
+            m = self._load_map()
+            m[key] = url
+            self._save_map(m)
+        try:
+            os.remove(src_path)
+        except OSError:
+            pass
+
+    def open_archive(self, key: str):
+        with self.lock:
+            url = self._load_map().get(key)
+        if not url:
+            raise FileNotFoundError(key)
+        req = urllib.request.Request(url, headers={"User-Agent": "SaveHub/1.0"})
+        try:
+            resp = urllib.request.urlopen(req, timeout=60)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                raise FileNotFoundError(key) from e
+            raise
+        size = int(resp.headers.get("Content-Length") or -1)
+        return resp, size
+
+    def delete_archive(self, key: str):
+        # Anonymous catbox uploads cannot be deleted remotely; drop the mapping so it is no longer served.
+        with self.lock:
+            m = self._load_map()
+            if key in m:
+                m.pop(key, None)
+                self._save_map(m)
+
+
 def make_storage(archives_dir: str):
     mode = os.environ.get("SAVEHUB_STORAGE", "local").strip().lower()
     if mode == "r2":
         return R2Storage()
+    if mode == "catbox":
+        return CatboxStorage(archives_dir)
     return LocalStorage(archives_dir)
 
 

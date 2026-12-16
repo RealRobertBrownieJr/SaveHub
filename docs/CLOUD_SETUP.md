@@ -1,4 +1,19 @@
-# SaveHub Cloud Setup (Oracle Cloud + Cloudflare R2)
+# SaveHub Cloud Setup
+
+Two paths:
+
+- **Option A (no account, current):** backend on your PC + **catbox.moe** archive storage + **localtunnel** HTTPS tunnel.
+  - `tools\cloud_tunnel.ps1` starts backend with `SAVEHUB_STORAGE=catbox`, opens `https://<random>.loca.lt`, prints URL + health.
+  - Set `SAVEHUB_STORAGE=catbox` in env when starting backend manually. Archives upload to `https://catbox.moe/user/api.php`
+    (anonymous, 200 MB/file, permanent); `backend\data\objects\archives\_catbox_map.json` maps sha256 key -> catbox URL.
+  - `loca.lt` is used because your DNS filter blocks `lhr.life`, `trycloudflare`, `serveo`, `pinggy` subdomains.
+  - Console: Settings -> Server URL -> printed `https://*.loca.lt` URL.
+  - Limits: PC must stay on, URL changes per tunnel restart, catbox files cannot be deleted remotely (anonymous).
+- **Option B (permanent, needs accounts):** Oracle Cloud VM + Cloudflare R2 + your domain, as below.
+
+---
+
+# Option B — Oracle Cloud + Cloudflare R2
 
 Goal: SaveHub backend reachable at `https://<your-domain>` (HTTPS via Caddy), saves stored in a
 Cloudflare R2 bucket instead of the local disk.

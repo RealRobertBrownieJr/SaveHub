@@ -1,54 +1,65 @@
-# Starts SaveHub backend (if not running) and an HTTPS tunnel with no account via localhost.run.
+# Starts SaveHub backend (catbox storage) + an account-free HTTPS tunnel (local.tunnel / loca.lt).
+# loca.lt resolves through the DNS filter; lhr.life / trycloudflare / serveo subdomains are blocked there.
 # Usage: powershell -ExecutionPolicy Bypass -File tools\cloud_tunnel.ps1
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
-# 1. Backend
+function Start-Detached([string]$cmdline) {
+    Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmdline } | Out-Null
+}
+
+# 1. Backend (WMI launch survives this shell exiting)
+$backendUp = $false
 try {
     $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8787/api/v1/health' -UseBasicParsing -TimeoutSec 3
-    Write-Host "Backend already running: $($r.Content)"
-} catch {
-    Write-Host "Starting backend..."
-    Start-Process python -ArgumentList '-u','backend\server.py','--host','0.0.0.0','--port','8787','--data','backend\data' `
-        -RedirectStandardOutput backend\server.out -RedirectStandardError backend\server.err -WindowStyle Hidden
+    $backendUp = $true
+    Write-Host "Backend already running."
+} catch { }
+
+if (-not $backendUp) {
+    Write-Host "Starting backend (catbox storage)..."
+    Remove-Item backend\server.err,backend\server.out -ErrorAction SilentlyContinue
+    $c1 = 'cmd.exe /c "cd /d ' + $root + ' && set SAVEHUB_STORAGE=catbox && python -u backend\server.py --host 0.0.0.0 --port 8787 --data backend\data >> backend\server.out 2>> backend\server.err"'
+    Start-Detached $c1
     Start-Sleep -Seconds 2
+    try {
+        (Invoke-WebRequest -Uri 'http://127.0.0.1:8787/api/v1/health' -UseBasicParsing -TimeoutSec 5).Content | Out-Null
+    } catch {
+        Write-Host "Backend failed to start:"; Get-Content backend\server.err -ErrorAction SilentlyContinue | Select-Object -Last 5
+        exit 1
+    }
 }
 
-# 2. Tunnel (SSH client built into Windows; forwards to IPv4 loopback)
-Get-Process ssh -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -gt (Get-Date).AddHours(-2) } | Out-Null
-$out = Join-Path $root 'tunnel.out'
-$err = Join-Path $root 'tunnel.err'
-Remove-Item $out,$err -ErrorAction SilentlyContinue
-Start-Process ssh -ArgumentList '-o','StrictHostKeyChecking=no','-o','UserKnownHostsFile=NUL','-R','80:127.0.0.1:8787','nokey@localhost.run' `
-    -RedirectStandardOutput $out -RedirectStandardError $err -WindowStyle Hidden
+# 2. Tunnel (localtunnel via npx; no account)
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match 'localtunnel' } | ForEach-Object {
+    Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+}
+Remove-Item lt.out,lt.err -ErrorAction SilentlyContinue
+$c2 = 'cmd.exe /c "cd /d ' + $root + ' && npx -y localtunnel --port 8787 --local-host 127.0.0.1 > lt.out 2> lt.err"'
+Start-Detached $c2
 
 $url = $null
-for ($i = 0; $i -lt 20 -and -not $url; $i++) {
+for ($i = 0; $i -lt 60 -and -not $url; $i++) {
     Start-Sleep -Milliseconds 500
-    $m = Select-String -Path $out -Pattern 'https://[a-z0-9]+\.app\.lhr\.life' -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($m) { $url = $m.Matches[0].Value }
+    if (Test-Path lt.out) {
+        $m = Select-String -Path lt.out -Pattern 'https://[a-z0-9-]+\.loca\.lt' -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($m) { $url = $m.Matches[0].Value }
+    }
 }
 if (-not $url) {
-    Write-Host "Tunnel failed to start:"; Get-Content $err -ErrorAction SilentlyContinue | Select-Object -Last 5
+    Write-Host "Tunnel failed to start:"; Get-Content lt.err -ErrorAction SilentlyContinue | Select-Object -Last 5
     exit 1
 }
+$url | Set-Content tunnel_url.txt
 Write-Host ""
 Write-Host "Tunnel URL: $url"
-Write-Host "Enter this URL in SaveHub -> Settings -> Server URL."
-Write-Host "Keep this window/PC on; closing the ssh process ends the tunnel (new URL next time)."
+Write-Host "Enter this in SaveHub -> Settings -> Server URL (loca.lt resolves on your DNS filter)."
+Write-Host "PC must stay on. New URL each time you run this script."
 Write-Host ""
-foreach ($ip in @('1.1.1.1','8.8.8.8')) {
-    try {
-        $h = $url -replace 'https://',''
-        $dns = Resolve-DnsName $h -Server $ip -ErrorAction Stop | Select-Object -First 1
-        Write-Host "DNS via ${ip}: $($dns.IPAddress)"
-    } catch { Write-Host "DNS via ${ip}: failed" }
-}
 try {
-    $health = Invoke-WebRequest -Uri "$url/api/v1/health" -UseBasicParsing -TimeoutSec 10
+    $health = Invoke-WebRequest -Uri "$url/api/v1/health" -UseBasicParsing -TimeoutSec 15
     Write-Host "Public health check: $($health.Content)"
 } catch {
-    Write-Host "Local DNS cannot resolve the tunnel host: $($_.Exception.Message)"
-    Write-Host "Fix: set this PC's and the Switch's DNS to 1.1.1.1 (or 8.8.8.8)."
+    Write-Host "Public health check failed: $($_.Exception.Message)"
 }
