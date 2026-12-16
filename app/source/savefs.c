@@ -454,9 +454,22 @@ int savefs_backup(const SaveSlot* slot, const char* dest_dir, SaveProgressFn fn)
     return rc == 0 ? 0 : -3;
 }
 
+static u64 g_commit_limit = 4 * 1024 * 1024;
+
+static int save_dev_commit(void)
+{
+    Result r = fsdevCommitDevice(SAVE_DEV);
+    if (R_FAILED(r)) {
+        sh_log("save_dev_commit: failed rc=%08x", (u32)r);
+        return -1;
+    }
+    return 0;
+}
+
 static int copy_in_rec(const char* src_dir, const char* dst_dir, SaveProgressFn fn, uint64_t* cur, uint64_t total, int depth)
 {
     if (depth > 24) return -1;
+    bool is_save = (strncmp(dst_dir, "save:", 5) == 0);
     DIR* d = opendir(src_dir);
     if (!d) return -1;
     struct dirent* e;
@@ -486,20 +499,36 @@ static int copy_in_rec(const char* src_dir, const char* dst_dir, SaveProgressFn 
             if (!out) { sh_log("copy_in_rec: open dst failed path=%s errno=%d (%s)", dp, errno, strerror(errno)); fclose(in); rc = -1; break; }
             char buf[64 * 1024];
             size_t n;
-            uint64_t written = 0;
+            uint64_t written = 0, pending = 0;
             while ((n = fread(buf, 1, sizeof buf, in)) > 0) {
+                /* The save filesystem journal only holds a limited amount of
+                 * uncommitted writes; commit partway through large files. */
+                if (is_save && g_commit_limit && pending + n > g_commit_limit) {
+                    if (fclose(out) != 0) {
+                        sh_log("copy_in_rec: fclose before mid-file commit failed path=%s errno=%d", dp, errno);
+                        out = NULL; rc = -1; break;
+                    }
+                    if (save_dev_commit() != 0) { out = NULL; rc = -1; break; }
+                    out = fopen(dp, "ab");
+                    if (!out) { sh_log("copy_in_rec: reopen after commit failed path=%s errno=%d", dp, errno); rc = -1; break; }
+                    pending = 0;
+                }
                 if (fwrite(buf, 1, n, out) != n) {
                     sh_log("copy_in_rec: fwrite failed path=%s want=%u wrote=%llu errno=%d (%s)", dp,
                            (unsigned)n, (unsigned long long)written, errno, strerror(errno));
                     rc = -1; break;
                 }
                 written += n;
+                pending += n;
                 *cur += n;
                 if (fn) fn(e->d_name, *cur, total);
             }
             if (ferror(in)) { sh_log("copy_in_rec: read error src=%s errno=%d", sp, errno); rc = -1; }
             fclose(in);
-            if (fclose(out) != 0) { sh_log("copy_in_rec: fclose dst failed path=%s errno=%d (%s)", dp, errno, strerror(errno)); rc = -1; }
+            if (out) {
+                if (fclose(out) != 0) { sh_log("copy_in_rec: fclose dst failed path=%s errno=%d (%s)", dp, errno, strerror(errno)); rc = -1; }
+                else if (is_save && rc == 0 && save_dev_commit() != 0) rc = -1;
+            }
         }
     }
     closedir(d);
@@ -508,7 +537,33 @@ static int copy_in_rec(const char* src_dir, const char* dst_dir, SaveProgressFn 
 
 int savefs_restore(const SaveSlot* slot, const char* backup_dir, SaveProgressFn fn)
 {
+    u64 journal = 0;
+    FsSaveDataExtraData extra;
+    memset(&extra, 0, sizeof extra);
+    if (R_SUCCEEDED(fsReadSaveDataFileSystemExtraDataBySaveDataSpaceId(&extra, sizeof extra, (FsSaveDataSpaceId)slot->space, slot->save_id))) {
+        journal = (u64)extra.journal_size;
+        sh_log("savefs_restore: extra data_size=%lld journal=%llu", (long long)extra.data_size, (unsigned long long)journal);
+    } else {
+        sh_log("savefs_restore: could not read save extra data");
+    }
     if (savefs_mount(slot) != 0) return -2;
+
+    /* Wipe the existing save first and commit the wipe on its own, like
+     * Checkpoint does, so stale files don't linger and free space is available. */
+    FsFileSystem* fs = fsdevGetDeviceFileSystem(SAVE_DEV);
+    if (fs) {
+        Result cr = fsFsCleanDirectoryRecursively(fs, "/");
+        if (R_FAILED(cr)) {
+            sh_log("savefs_restore: clear save failed rc=%08x", (u32)cr);
+            savefs_unmount(false);
+            return -3;
+        }
+        if (save_dev_commit() != 0) { savefs_unmount(false); return -3; }
+    }
+
+    g_commit_limit = journal > 0x100000 ? journal - 0x100000 : (journal ? journal : 4 * 1024 * 1024);
+    sh_log("savefs_restore: commit limit=%llu", (unsigned long long)g_commit_limit);
+
     uint64_t total = savefs_dir_size(backup_dir, NULL);
     uint64_t cur = 0;
     int rc = copy_in_rec(backup_dir, "save:/", fn, &cur, total, 0);

@@ -1560,6 +1560,14 @@ static void render_restore(void)
                  g.rs_has_nand ? "found" : "none", g.rs_has_nx2 ? "found" : "none");
         gfx_text(x, y, FONT_SMALL, line, t->muted); y += 28;
         gfx_text(x, y, FONT_SMALL, "Left/Right: change destination  -  Auto uses SysNAND if it has a save, otherwise nx2-flow", t->accent2); y += 36;
+        if (g.rs_mode == 2) {
+            gfx_rrect(x, y + 4, 26, 26, 6, g_cfg.auto_delete_dl ? t->accent : t->card_hi);
+            if (g_cfg.auto_delete_dl) gfx_rrect(x + 6, y + 10, 14, 14, 3, RGBA(255, 255, 255, 255));
+            snprintf(line, sizeof line, "Auto-delete downloaded archive after restore%s", g_cfg.auto_delete_dl ? " (on)" : " (off)");
+            gfx_text(x + 40, y, FONT_BODY, line, t->text);
+            draw_pill(x + 520, y - 4, "X  Toggle", t->card_hi, t->accent2);
+            y += 40;
+        }
         gfx_text(x, y, FONT_BODY, "The current save is backed up first. Nothing is overwritten until you confirm.", t->text); y += 36;
         gfx_text(x, y, FONT_BODY, "A: Continue    B: Cancel", t->accent2);
         draw_pill(288, 610, "A  Continue", t->accent, RGBA(255, 255, 255, 255));
@@ -2458,6 +2466,11 @@ static bool handle_content_input(u64 down)
                 if (down & HidNpadButton_Right) g.rs_target = (g.rs_target + 1) % 3;
                 if (down & HidNpadButton_Up) g.rs_target = (g.rs_target + 2) % 3;
                 if (down & HidNpadButton_Down) g.rs_target = (g.rs_target + 1) % 3;
+                if (down & HidNpadButton_X && g.rs_mode == 2) {
+                    g_cfg.auto_delete_dl = g_cfg.auto_delete_dl ? 0 : 1;
+                    cfg_save();
+                    toast(g_cfg.auto_delete_dl ? "Auto-delete archive enabled." : "Auto-delete archive disabled.");
+                }
                 if (down & HidNpadButton_A) restore_execute();
                 if (down & HidNpadButton_B) pop_screen();
             } else if (g.rs_step == 3) {
