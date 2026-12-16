@@ -1679,9 +1679,12 @@ static void render_restore(void)
 
 static void draw_all(void)
 {
+    static bool first_log = true;
     theme_set(g_cfg.theme);
     gfx_fill(0, 0, SCREEN_W, SCREEN_H, g.th.bg);
+    if (first_log) sh_log("draw_all: bg");
     draw_sidebar();
+    if (first_log) sh_log("draw_all: sidebar");
     switch (g.screen) {
         case SC_HOME: render_home(); break;
         case SC_INSTALLED: render_installed(); break;
@@ -1697,6 +1700,7 @@ static void draw_all(void)
         case SC_UPLOAD: render_upload(); break;
         case SC_RESTORE: render_restore(); break;
     }
+    if (first_log) { sh_log("draw_all: screen=%d", (int)g.screen); first_log = false; }
     draw_confirm_modal();
     draw_toast();
     draw_busy_overlay();
@@ -2757,12 +2761,17 @@ int ui_run(void)
     padInitializeDefault(&g_pad);
     sh_log("ui_run pad ok");
     /* Draw first frame before any network work so startup never shows a blank screen. */
-    gfx_begin();
-    sh_log("ui_run fb acquired");
-    draw_all();
-    sh_log("ui_run draw ok");
-    gfx_end();
-    sh_log("ui_run first frame drawn");
+    uint32_t* fbptr = gfx_begin();
+    sh_log("ui_run fb acquired ptr=%p", (void*)fbptr);
+    if (fbptr) {
+        draw_all();
+        sh_log("ui_run draw ok");
+        gfx_end();
+        sh_log("ui_run first frame drawn");
+    } else {
+        gfx_end();
+        sh_log("ui_run first frame skipped (no framebuffer)");
+    }
     if (g.profile_count > 0) {
         profile_ensure(false);
     }

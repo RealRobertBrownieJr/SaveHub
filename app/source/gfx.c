@@ -138,7 +138,8 @@ uint32_t* gfx_begin(void)
 {
     g_fb = (uint32_t*)framebufferBegin(&g_fbobj, NULL);
     g_fb_bytes = (uint8_t*)g_fb;
-    g_has_fb = true;
+    g_has_fb = (g_fb != NULL);
+    if (!g_fb) sh_log("gfx_begin: framebufferBegin returned NULL");
     g_clip_x = 0; g_clip_y = 0; g_clip_w = SCREEN_W; g_clip_h = SCREEN_H;
     return g_fb;
 }
@@ -146,6 +147,8 @@ uint32_t* gfx_begin(void)
 void gfx_end(void)
 {
     if (g_has_fb) { framebufferEnd(&g_fbobj); g_has_fb = false; }
+    g_fb = NULL;
+    g_fb_bytes = NULL;
 }
 
 void gfx_set_clip(int x, int y, int w, int h)
@@ -167,6 +170,7 @@ void gfx_reset_clip(void)
 
 void gfx_fill(int x, int y, int w, int h, uint32_t color)
 {
+    if (!g_fb_bytes) return;
     uint32_t a = (color >> 24) & 0xFF;
     int x0 = x < g_clip_x ? g_clip_x : x;
     int y0 = y < g_clip_y ? g_clip_y : y;
@@ -194,6 +198,7 @@ void gfx_rect(int x, int y, int w, int h, uint32_t color, int thickness)
 
 void gfx_rrect(int x, int y, int w, int h, int r, uint32_t color)
 {
+    if (!g_fb_bytes) return;
     if (r < 0) r = 0;
     if (r > w / 2) r = w / 2;
     if (r > h / 2) r = h / 2;
@@ -320,6 +325,7 @@ static inline float font_alpha_bilinear(const Font* fo, float fx, float fy)
 
 void gfx_text(int x, int y, FontId font, const char* text, uint32_t color)
 {
+    if (!g_fb_bytes) return;
     if (!g_fonts_ok || (int)font >= FONT_COUNT || !text) return;
     Font* fo = &g_fonts[font];
     uint32_t base_a = (color >> 24) & 0xFF;
@@ -501,6 +507,7 @@ void gfx_image_free(Image* img)
 
 void gfx_image_draw(const Image* img, int x, int y, int w, int h)
 {
+    if (!g_fb_bytes) return;
     if (!img || !img->px || img->w <= 0 || img->h <= 0) return;
     for (int yy = 0; yy < h; yy++) {
         int py = y + yy;
@@ -520,6 +527,7 @@ void gfx_image_draw(const Image* img, int x, int y, int w, int h)
 
 void gfx_image_draw_round(const Image* img, int x, int y, int w, int h, int r)
 {
+    if (!g_fb_bytes) return;
     if (!img || !img->px) return;
     if (r > w / 2) r = w / 2;
     if (r > h / 2) r = h / 2;
@@ -549,6 +557,7 @@ void gfx_image_draw_round(const Image* img, int x, int y, int w, int h, int r)
 void gfx_cover(const Image* img, int x, int y, int w, int h, int r)
 {
     (void)r;
+    if (!g_fb_bytes) return;
     if (!img || !img->px) return;
     /* center-crop cover */
     float scale = (float)w / (float)img->w;

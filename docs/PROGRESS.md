@@ -44,3 +44,4 @@
 - Compatibility labels: Switch 2 titles (04-prefixed TID) = 'Switch 2 only'; Switch 1 titles = 'Switch 1 & Switch 2'. Backend normalizes existing saves on startup.
 - Switch 1 build: app/build_switch1.ps1 (PLATFORM=switch1, standard libnx) produces app/savehub_switch1.nro for Atmosphere/Switch 1.
 - Switch 1 crash fix attempt: remove double framebufferBegin in gfx_init; detailed ui_run boot logs.
+- Switch 1 crash hardening: NULL framebuffer guards in gfx primitives, gfx_begin NULL log, first-frame draw stage logs (draw_all bg/sidebar/screen). Desktop NRO updated.
