@@ -1,6 +1,7 @@
 #include "http.h"
 #include "common.h"
 #include <switch.h>
+#include <switch/runtime/devices/socket.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -65,15 +66,14 @@ typedef struct {
 static void conn_close(Conn* c)
 {
     if (c->tls) {
+        /* Must close the duplicate descriptor returned by SetSocketDescriptor
+           before sslConnectionClose. */
+        if (c->ssl_fd >= 0) { close(c->ssl_fd); c->ssl_fd = -1; }
         sslConnectionClose(&c->conn);
         sslContextClose(&c->ctx);
-        if (c->ssl_fd >= 0) close(c->ssl_fd);
         c->tls = false;
-    } else if (c->sock >= 0) {
-        close(c->sock);
     }
-    c->sock = -1;
-    c->ssl_fd = -1;
+    if (c->sock >= 0) { close(c->sock); c->sock = -1; }
 }
 
 static int connect_server(int* sock_out)
@@ -132,11 +132,10 @@ static int conn_open(Conn* c)
             return -11;
         }
         c->tls = true;
-        int out_fd = -1;
-        r = sslConnectionSetSocketDescriptor(&c->conn, s, &out_fd);
-        c->ssl_fd = out_fd;
-        if (R_FAILED(r)) {
-            sh_log("https sslConnectionSetSocketDescriptor failed 0x%x", r);
+        int ssl_fd = socketSslConnectionSetSocketDescriptor(&c->conn, s);
+        c->ssl_fd = ssl_fd;
+        if (ssl_fd < 0) {
+            sh_log("https sslConnectionSetSocketDescriptor failed errno=%d result=0x%x", errno, socketGetLastResult());
             conn_close(c);
             return -11;
         }

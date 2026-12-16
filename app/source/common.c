@@ -17,7 +17,7 @@ ShConfig g_cfg;
 void cfg_defaults(void)
 {
     memset(&g_cfg, 0, sizeof g_cfg);
-    sh_strcpy(g_cfg.server, sizeof g_cfg.server, "http://127.0.0.1:8787");
+    sh_strcpy(g_cfg.server, sizeof g_cfg.server, "https://savehub.example.com");
     sh_strcpy(g_cfg.sort_mode, sizeof g_cfg.sort_mode, "popular");
     g_cfg.theme = 0;
 }
