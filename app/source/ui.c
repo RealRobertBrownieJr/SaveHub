@@ -1560,7 +1560,7 @@ static void render_restore(void)
                  g.rs_has_nand ? "found" : "none", g.rs_has_nx2 ? "found" : "none");
         gfx_text(x, y, FONT_SMALL, line, t->muted); y += 28;
         gfx_text(x, y, FONT_SMALL, "Left/Right: change destination  -  Auto uses SysNAND if it has a save, otherwise nx2-flow", t->accent2); y += 36;
-        if (g.rs_mode == 2) {
+        if (g.rs_mode != 1) {
             gfx_rrect(x, y + 4, 26, 26, 6, g_cfg.auto_delete_dl ? t->accent : t->card_hi);
             if (g_cfg.auto_delete_dl) gfx_rrect(x + 6, y + 10, 14, 14, 3, RGBA(255, 255, 255, 255));
             snprintf(line, sizeof line, "Auto-delete downloaded archive after restore%s", g_cfg.auto_delete_dl ? " (on)" : " (off)");
@@ -1763,7 +1763,7 @@ static void restore_execute(void)
         char dl_path[512];
         snprintf(dl_path, sizeof dl_path, SH_DOWNLOADS "/save-%d-%s.zip", g.rs_save_id, dl_name);
         sh_mkdir_p(SH_DOWNLOADS);
-        if (!sh_file_exists(dl_path)) sh_copy_file(g.rs_zip, dl_path);
+        if (!g_cfg.auto_delete_dl && !sh_file_exists(dl_path)) sh_copy_file(g.rs_zip, dl_path);
         load_downloads();
         src_dir = g.rs_extract;
     }
@@ -1846,10 +1846,13 @@ static void restore_execute(void)
     }
     g.rs_ok = true;
     bool auto_deleted = false;
-    if (g.rs_mode == 2 && g_cfg.auto_delete_dl && g.rs_src[0]) {
-        if (unlink(g.rs_src) == 0) auto_deleted = true;
-        g.rs_src[0] = 0;
-        load_downloads();
+    if (g_cfg.auto_delete_dl) {
+        if (g.rs_mode == 0) auto_deleted = true;
+        if (g.rs_mode == 2 && g.rs_src[0]) {
+            if (unlink(g.rs_src) == 0) auto_deleted = true;
+            g.rs_src[0] = 0;
+            load_downloads();
+        }
     }
     /* compute count for message */
     {
@@ -2466,7 +2469,7 @@ static bool handle_content_input(u64 down)
                 if (down & HidNpadButton_Right) g.rs_target = (g.rs_target + 1) % 3;
                 if (down & HidNpadButton_Up) g.rs_target = (g.rs_target + 2) % 3;
                 if (down & HidNpadButton_Down) g.rs_target = (g.rs_target + 1) % 3;
-                if (down & HidNpadButton_X && g.rs_mode == 2) {
+                if (down & HidNpadButton_X && g.rs_mode != 1) {
                     g_cfg.auto_delete_dl = g_cfg.auto_delete_dl ? 0 : 1;
                     cfg_save();
                     toast(g_cfg.auto_delete_dl ? "Auto-delete archive enabled." : "Auto-delete archive disabled.");
