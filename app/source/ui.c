@@ -1226,7 +1226,7 @@ static void render_backups(void)
         char sz[32];
         sh_human_size(b->size, sz, sizeof sz);
         char line[220];
-        snprintf(line, sizeof line, "%s  -  %s  -  %s", b->title_id, date, sz);
+        snprintf(line, sizeof line, "%s  %s  %s", b->title_id, date, sz);
         gfx_text_ellipsis(ix + 74, y + 40, 560, FONT_SMALL, line, t->muted);
         if (b->external) draw_pill(1100, y + 44, "Checkpoint", t->card, t->accent2);
     }

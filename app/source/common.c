@@ -195,7 +195,7 @@ void sh_time_str(long long epoch, char* out, size_t cap)
     time_t t = (time_t)epoch;
     struct tm tm;
     localtime_r(&t, &tm);
-    strftime(out, cap, "%d/%m/%y-%H:%M", &tm);
+    strftime(out, cap, "%d.%m.%y-%H:%M", &tm);
 }
 
 const char* sh_basename(const char* path)

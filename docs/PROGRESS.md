@@ -39,3 +39,4 @@
 - Recently Uploaded now shows only the signed-in user's own uploads (feed uploader filter); X deletes an upload; title Your Recent Uploads.
 - Fixed /api/v1/feed uploader filter (saves.owner_id column) that returned 500.
 - Local Backups: show game name + titleID + dd/mm/yy-HH:MM date; old folder names hidden. New select mode (Minus): A mark/unmark, X mark all/clear, Y delete marked, ZR restore marked, B exit. Bulk restore backs up current saves first.
+- Backup date format dd.mm.yy-HH:MM (e.g. 16.12.26-21:40); backup meta line: titleID date size.
