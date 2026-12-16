@@ -1,0 +1,14 @@
+name = "savehub-api"
+main = "src/index.js"
+compatibility_date = "2026-12-16"
+
+# D1 SQLite database. Create with:
+#   npx wrangler d1 create savehub-db
+# then paste the returned database_id here.
+[[d1_databases]]
+binding = "DB"
+database_name = "savehub-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[observability]
+enabled = true

@@ -20,6 +20,9 @@ backend/server.err
 reference/
 tools/*.exe
 tunnel_url.txt
+worker/migration.sql
+worker/.wrangler/
+worker/node_modules/
 seed.py
 
 # python
