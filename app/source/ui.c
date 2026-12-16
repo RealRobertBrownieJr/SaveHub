@@ -66,6 +66,8 @@ typedef struct {
     int lb_sel, lb_scroll;
     Image title_icons[200];
     bool title_icon_loaded[200];
+    Image backup_icons[160];
+    bool backup_icon_loaded[160];
 
     ApiGame games[API_MAX_GAMES];
     int game_count;
@@ -158,6 +160,7 @@ static PadState g_pad;
 static void enter_screen(Screen sc);
 static void load_installed(void);
 static void load_backups(void);
+static void reset_save_icons(void);
 static void load_downloads(void);
 static void load_games(const char* query);
 static void load_saves(void);
@@ -266,28 +269,47 @@ static bool pop_screen(void)
     return true;
 }
 
-static void title_icon(int idx)
+/* Load a title icon by title id: console ControlData first, then nx2-flow
+ * cache, then icons fetched from the SaveHub server. */
+static void load_icon_tid(const char* tid, Image* out)
 {
-    if (idx < 0 || idx >= g.title_count || g.title_icon_loaded[idx]) return;
-    g.title_icon_loaded[idx] = true;
-    bool loaded = false;
+    if (!tid || !tid[0] || out->px) return;
     NsApplicationControlData* acd = (NsApplicationControlData*)malloc(sizeof(NsApplicationControlData));
     if (acd) {
         u64 actual = 0;
-        u64 id = strtoull(g.titles[idx].id, NULL, 16);
+        u64 id = strtoull(tid, NULL, 16);
         if (savefs_control_data(id, acd, &actual)) {
             u64 icon_len = actual > sizeof(NacpStruct) ? actual - sizeof(NacpStruct) : 0;
             if (icon_len > 0 && icon_len <= sizeof acd->icon) {
-                if (gfx_image_load_mem(acd->icon, (int)icon_len, &g.title_icons[idx], 96)) loaded = true;
+                gfx_image_load_mem(acd->icon, (int)icon_len, out, 96);
             }
         }
         free(acd);
     }
-    if (!loaded) {
+    if (!out->px) {
         char path[512];
-        snprintf(path, sizeof path, "sdmc:/nx2-flow/cache/%s.jpg", g.titles[idx].id);
-        if (sh_file_exists(path)) gfx_image_load_file(path, &g.title_icons[idx]);
+        snprintf(path, sizeof path, "sdmc:/nx2-flow/cache/%s.jpg", tid);
+        if (sh_file_exists(path)) gfx_image_load_file(path, out);
     }
+    if (!out->px) {
+        char path[512];
+        snprintf(path, sizeof path, SH_CACHE "/icons/%s.jpg", tid);
+        if (sh_file_exists(path)) gfx_image_load_file(path, out);
+    }
+}
+
+static void title_icon(int idx)
+{
+    if (idx < 0 || idx >= g.title_count || g.title_icon_loaded[idx]) return;
+    g.title_icon_loaded[idx] = true;
+    load_icon_tid(g.titles[idx].id, &g.title_icons[idx]);
+}
+
+static void backup_icon(int idx)
+{
+    if (idx < 0 || idx >= g.backup_count || g.backup_icon_loaded[idx]) return;
+    g.backup_icon_loaded[idx] = true;
+    load_icon_tid(g.backups[idx].title_id, &g.backup_icons[idx]);
 }
 
 static int backups_for(const char* tid)
@@ -409,6 +431,7 @@ static int cmp_backup(const void* a, const void* b)
 static void load_backups(void)
 {
     g.backup_count = 0;
+    for (int i = 0; i < 160; i++) { gfx_image_free(&g.backup_icons[i]); g.backup_icon_loaded[i] = false; }
     sh_mkdir_p(SH_BACKUPS);
     scan_backup_root(SH_BACKUPS, false);
     scan_backup_root(SH_CP_BACKUPS, true);
@@ -456,7 +479,7 @@ static void load_saves(void)
     static const char* sorts[] = {"popular", "rating", "newest", "downloads"};
     const char* sort = sorts[g.save_sort_idx % 4];
     busy_draw("Loading saves...", 0, 0);
-    for (int i = 0; i < API_MAX_SAVES; i++) { gfx_image_free(&g.save_icons[i]); g.save_icon_loaded[i] = false; }
+    reset_save_icons();
     g.save_count = api_fetch_saves(g.cur_tid, sort, g.save_query, g.saves, API_MAX_SAVES);
     if (g.save_count < 0) {
         g.save_count = 0;
@@ -466,6 +489,11 @@ static void load_saves(void)
     busy_done();
 }
 
+static void reset_save_icons(void)
+{
+    for (int i = 0; i < API_MAX_SAVES; i++) { gfx_image_free(&g.save_icons[i]); g.save_icon_loaded[i] = false; }
+}
+
 static void game_icon(int idx)
 {
     if (idx < 0 || idx >= g.game_count || g.game_icon_loaded[idx]) return;
@@ -473,13 +501,21 @@ static void game_icon(int idx)
     char path[512];
     snprintf(path, sizeof path, SH_CACHE "/icons/%s.jpg", g.games[idx].title_id);
     if (!sh_file_exists(path)) {
-        if (!g.games[idx].has_icon) return;
+        if (!g.games[idx].has_icon) { load_icon_tid(g.games[idx].title_id, &g.game_icons[idx]); return; }
         char api_path[128];
         snprintf(api_path, sizeof api_path, "/api/v1/games/%s/icon", g.games[idx].title_id);
         sh_mkdir_p(SH_CACHE "/icons");
-        if (http_download(api_path, path, NULL, NULL) != 0) return;
+        int st = 0;
+        if (http_download(api_path, path, NULL, &st) != 0 || st != 200) {
+            unlink(path);
+            load_icon_tid(g.games[idx].title_id, &g.game_icons[idx]);
+            return;
+        }
     }
-    gfx_image_load_file(path, &g.game_icons[idx]);
+    if (!gfx_image_load_file(path, &g.game_icons[idx])) {
+        unlink(path);
+        load_icon_tid(g.games[idx].title_id, &g.game_icons[idx]);
+    }
 }
 
 static void save_icon(int idx)
@@ -494,9 +530,17 @@ static void save_icon(int idx)
         char api_path[128];
         snprintf(api_path, sizeof api_path, "/api/v1/games/%s/icon", tid);
         sh_mkdir_p(SH_CACHE "/icons");
-        if (http_download(api_path, path, NULL, NULL) != 0) return;
+        int st = 0;
+        if (http_download(api_path, path, NULL, &st) != 0 || st != 200) {
+            unlink(path);
+            load_icon_tid(tid, &g.save_icons[idx]);
+            return;
+        }
     }
-    gfx_image_load_file(path, &g.save_icons[idx]);
+    if (!gfx_image_load_file(path, &g.save_icons[idx])) {
+        unlink(path);
+        load_icon_tid(tid, &g.save_icons[idx]);
+    }
 }
 
 static BackupEntry* local_backup_at(const char* tid, int k)
@@ -1128,10 +1172,11 @@ static void render_backups(void)
         bool sel = (idx == g.backup_sel);
         gfx_rrect(288, y, 952, row_h, 16, sel ? t->card_hi : t->card);
         if (sel) gfx_fill(288, y + 12, 4, row_h - 24, t->accent);
+        backup_icon(idx);
         int ti = find_title(b->title_id);
-        if (ti >= 0) title_icon(ti);
         int ix = 306;
-        if (ti >= 0 && g.title_icons[ti].px) gfx_image_draw_round(&g.title_icons[ti], ix, y + 8, 58, 58, 12);
+        if (g.backup_icons[idx].px) gfx_image_draw_round(&g.backup_icons[idx], ix, y + 8, 58, 58, 12);
+        else if (ti >= 0 && g.title_icons[ti].px) gfx_image_draw_round(&g.title_icons[ti], ix, y + 8, 58, 58, 12);
         else {
             gfx_rrect(ix, y + 8, 58, 58, 12, t->card_hi);
             gfx_text(ix + 18, y + 18, FONT_HEAD, "B", t->accent);
@@ -2011,6 +2056,7 @@ static void enter_screen(Screen sc)
         case SC_BROWSE: load_games(g.game_query); break;
         case SC_TRENDING: {
             busy_draw("Loading trending saves...", 0, 0);
+            reset_save_icons();
             g.save_count = api_fetch_feed("trending", g.saves, API_MAX_SAVES);
             if (g.save_count < 0) { g.save_count = 0; toast("Cannot reach SaveHub server."); }
             g.save_sel = 0; g.save_scroll = 0; busy_done();
@@ -2018,6 +2064,7 @@ static void enter_screen(Screen sc)
         }
         case SC_RECENT: {
             busy_draw("Loading recent uploads...", 0, 0);
+            reset_save_icons();
             g.save_count = api_fetch_feed("recent", g.saves, API_MAX_SAVES);
             if (g.save_count < 0) { g.save_count = 0; toast("Cannot reach SaveHub server."); }
             g.save_sel = 0; g.save_scroll = 0; busy_done();
@@ -2033,7 +2080,6 @@ static void do_delete_backup(void)
 {
     if (g.backup_sel >= g.backup_count) return;
     BackupEntry* b = &g.backups[g.backup_sel];
-    if (b->external) { toast("Checkpoint backups are read-only here. Delete from Checkpoint."); return; }
     sh_rm_rf(b->path);
     toast("Backup deleted.");
     load_backups();
@@ -2054,6 +2100,7 @@ static void do_delete_community(void)
     char err[128] = "";
     if (api_delete_save(save_id, err, sizeof err) == 0) {
         toast("Your upload was deleted.");
+        reset_save_icons();
         g.save_count = api_fetch_feed("recent", g.saves, API_MAX_SAVES);
         refresh_stats();
         if (g.save_count < 0) g.save_count = 0;
@@ -2218,7 +2265,6 @@ static bool handle_content_input(u64 down)
                     BackupEntry* b = local_backup_at(g.cur_tid, k);
                     if (b) {
                         if (ti < 0) { toast("Game is not installed on this console."); return true; }
-                        if (b->external) { toast("Checkpoint backups are read-only here."); return true; }
                         upload_begin_existing(ti, b->path);
                     }
                 }
@@ -2283,7 +2329,6 @@ static bool handle_content_input(u64 down)
                     start_restore_common(1, b->title_id, b->game_name, b->name, "", "", 0, b->path);
                 }
                 if (down & HidNpadButton_X) {
-                    if (b->external) { toast("Checkpoint backups are read-only here."); return true; }
                     char nm[128] = "";
                     if (prompt_text("Rename backup", "New backup name", b->name, nm, sizeof nm, false, 100)) {
                         sh_trim(nm);
@@ -2305,7 +2350,6 @@ static bool handle_content_input(u64 down)
                     }
                 }
                 if (down & HidNpadButton_Y) {
-                    if (b->external) { toast("Checkpoint backups are read-only here."); return true; }
                     char msg[300];
                     snprintf(msg, sizeof msg, "Delete backup \"%s\"? This cannot be undone.", b->name);
                     ask_confirm(msg, 1);

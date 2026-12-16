@@ -43,6 +43,21 @@ class HybridStorage(server.LocalStorage):
         except Exception:
             return None
 
+    def put_archive(self, key: str, src_path: str):
+        # Large archives go to catbox when possible, otherwise local disk.
+        try:
+            size = os.path.getsize(src_path)
+        except OSError:
+            size = 0
+        if size > 80 * 1024 * 1024:
+            try:
+                server.CatboxStorage(self.root).put_archive(key, src_path)
+                return
+            except Exception:
+                if not os.path.exists(src_path):
+                    raise
+        super().put_archive(key, src_path)
+
     def open_archive(self, key: str):
         try:
             return super().open_archive(key)
@@ -115,17 +130,14 @@ def application(environ, start_response):
             length = int(environ.get("CONTENT_LENGTH") or 0)
         except ValueError:
             length = 0
-        if length > 0:
-            body = environ["wsgi.input"].read(length)
-        else:
-            body = b""
-
+        # Stream the request body instead of buffering it whole in memory
+        # so large save archives (100 MB+) do not exhaust the web worker.
         handler = server.Handler.__new__(server.Handler)
         handler.app = app
         handler.path = path
         handler.command = method
         handler.headers = _make_headers(environ)
-        handler.rfile = io.BytesIO(body)
+        handler.rfile = environ["wsgi.input"] if length > 0 else io.BytesIO(b"")
         handler.wfile = io.BytesIO()
         handler.client_address = (environ.get("REMOTE_ADDR", "127.0.0.1"), 0)
         handler.request_version = "HTTP/1.1"

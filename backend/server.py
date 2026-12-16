@@ -25,8 +25,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
 API_VERSION = "v1"
-MAX_ARCHIVE_BYTES = 64 * 1024 * 1024          # compressed archive cap
-MAX_UNPACKED_BYTES = 256 * 1024 * 1024        # extracted size cap
+MAX_ARCHIVE_BYTES = 256 * 1024 * 1024         # compressed archive cap
+MAX_UNPACKED_BYTES = 1024 * 1024 * 1024       # extracted size cap
 MAX_ZIP_ENTRIES = 4000
 MAX_ICON_BYTES = 512 * 1024
 MAX_METADATA_BYTES = 64 * 1024

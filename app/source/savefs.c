@@ -549,12 +549,11 @@ int savefs_verify(const SaveSlot* slot, const char* backup_dir, int* mismatch_co
     return mism == 0 ? 0 : 1;
 }
 
-uint64_t savefs_dir_size(const char* dir, int* file_count)
+static uint64_t dir_size_rec(const char* dir, int* files)
 {
     uint64_t total = 0;
-    int files = 0;
     DIR* d = opendir(dir);
-    if (!d) { if (file_count) *file_count = 0; return 0; }
+    if (!d) return 0;
     struct dirent* e;
     while ((e = readdir(d)) != NULL) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
@@ -562,10 +561,17 @@ uint64_t savefs_dir_size(const char* dir, int* file_count)
         snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
         struct stat st;
         if (stat(p, &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) total += savefs_dir_size(p, file_count);
-        else if (S_ISREG(st.st_mode)) { total += (uint64_t)st.st_size; files++; }
+        if (S_ISDIR(st.st_mode)) total += dir_size_rec(p, files);
+        else if (S_ISREG(st.st_mode)) { total += (uint64_t)st.st_size; if (files) (*files)++; }
     }
     closedir(d);
+    return total;
+}
+
+uint64_t savefs_dir_size(const char* dir, int* file_count)
+{
+    int files = 0;
+    uint64_t total = dir_size_rec(dir, &files);
     if (file_count) *file_count = files;
     return total;
 }
