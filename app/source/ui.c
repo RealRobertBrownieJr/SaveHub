@@ -90,6 +90,8 @@ typedef struct {
     BackupEntry backups[160];
     int backup_count;
     int backup_sel, backup_scroll;
+    bool backup_select;
+    bool backup_mark[160];
 
     DownloadEntry downloads[80];
     int download_count;
@@ -382,6 +384,14 @@ static void parse_tid_from_folder(const char* folder, char* out, size_t cap, cha
     }
 }
 
+static const char* backup_game_name(const BackupEntry* b)
+{
+    int ti = find_title(b->title_id);
+    if (ti >= 0 && g.titles[ti].name[0]) return g.titles[ti].name;
+    if (b->game_name[0] && strcasecmp(b->game_name, b->title_id) != 0) return b->game_name;
+    return b->title_id;
+}
+
 static void scan_backup_root(const char* root, bool external)
 {
     DIR* td = opendir(root);
@@ -406,6 +416,21 @@ static void scan_backup_root(const char* root, bool external)
             memset(e, 0, sizeof *e);
             sh_strcpy(e->title_id, sizeof e->title_id, tid);
             sh_strcpy(e->game_name, sizeof e->game_name, gname);
+            if (!e->game_name[0] || !strcasecmp(e->game_name, e->title_id)) {
+                /* fall back to meta.json game name */
+                char mpath[640];
+                snprintf(mpath, sizeof mpath, "%s/meta.json", bpath);
+                FILE* mf = fopen(mpath, "rb");
+                if (mf) {
+                    char buf[1024];
+                    size_t n = fread(buf, 1, sizeof buf - 1, mf);
+                    fclose(mf);
+                    buf[n] = 0;
+                    char gn[128] = "";
+                    if (sh_json_get_str(buf, "game_name", gn, sizeof gn) && gn[0])
+                        sh_strcpy(e->game_name, sizeof e->game_name, gn);
+                }
+            }
             sh_strcpy(e->name, sizeof e->name, be->d_name);
             sh_strcpy(e->path, sizeof e->path, bpath);
             e->external = external;
@@ -431,6 +456,7 @@ static int cmp_backup(const void* a, const void* b)
 static void load_backups(void)
 {
     g.backup_count = 0;
+    memset(g.backup_mark, 0, sizeof g.backup_mark);
     for (int i = 0; i < 160; i++) { gfx_image_free(&g.backup_icons[i]); g.backup_icon_loaded[i] = false; }
     sh_mkdir_p(SH_BACKUPS);
     scan_backup_root(SH_BACKUPS, false);
@@ -1048,7 +1074,9 @@ static void render_game(void)
             bool sel = sec1 && idx == bsel;
             gfx_rrect(288, y, 952, brow_h, 16, sel ? t->card_hi : t->card);
             if (sel) gfx_fill(288, y + 12, 4, brow_h - 24, t->accent);
-            gfx_text_ellipsis(312, y + 6, 580, FONT_BODY, b->name, t->text);
+            char bdate[32];
+            sh_time_str(b->created_at, bdate, sizeof bdate);
+            gfx_text_ellipsis(312, y + 6, 580, FONT_BODY, bdate, t->text);
             char sz[32];
             sh_human_size(b->size, sz, sizeof sz);
             char meta[160];
@@ -1151,9 +1179,16 @@ static void render_save(void)
 static void render_backups(void)
 {
     const Theme* t = &g.th;
-    char sub[160];
-    snprintf(sub, sizeof sub, "%d local backups (SaveHub + Checkpoint folders)  -  A restore  X rename  Y delete  ZR share",
-             g.backup_count);
+    char sub[200];
+    if (g.backup_select) {
+        int marked = 0;
+        for (int i = 0; i < g.backup_count; i++) if (g.backup_mark[i]) marked++;
+        snprintf(sub, sizeof sub, "%d marked  -  A mark/unmark  X mark all/clear  Y delete marked  ZR restore marked  B done",
+                 marked);
+    } else {
+        snprintf(sub, sizeof sub, "%d local backups  -  A restore  X rename  Y delete  ZR share  Minus select",
+                 g.backup_count);
+    }
     draw_header("Local Backups", sub);
     int y0 = 136, row_h = 78, visible = 6;
     if (g.backup_count == 0) {
@@ -1168,28 +1203,31 @@ static void render_backups(void)
         const BackupEntry* b = &g.backups[idx];
         int y = y0 + i * (row_h + 8);
         bool sel = (idx == g.backup_sel);
-        gfx_rrect(288, y, 952, row_h, 16, sel ? t->card_hi : t->card);
+        bool marked = g.backup_select && g.backup_mark[idx];
+        gfx_rrect(288, y, 952, row_h, 16, sel ? t->card_hi : (marked ? t->panel : t->card));
         if (sel) gfx_fill(288, y + 12, 4, row_h - 24, t->accent);
         backup_icon(idx);
         int ti = find_title(b->title_id);
         int ix = 306;
+        if (g.backup_select) {
+            gfx_rrect(ix, y + 25, 28, 28, 7, marked ? t->accent : t->card_hi);
+            if (marked) gfx_rrect(ix + 7, y + 32, 14, 14, 3, RGBA(255, 255, 255, 255));
+            ix += 36;
+        }
         if (g.backup_icons[idx].px) gfx_image_draw_round(&g.backup_icons[idx], ix, y + 8, 58, 58, 12);
         else if (ti >= 0 && g.title_icons[ti].px) gfx_image_draw_round(&g.title_icons[ti], ix, y + 8, 58, 58, 12);
         else {
             gfx_rrect(ix, y + 8, 58, 58, 12, t->card_hi);
             gfx_text(ix + 18, y + 18, FONT_HEAD, "B", t->accent);
         }
-        gfx_text_ellipsis(ix + 74, y + 8, 520, FONT_BODY, b->name, t->text);
-        char line[200];
-        snprintf(line, sizeof line, "%s  -  %s", b->game_name, b->title_id);
-        gfx_text_ellipsis(ix + 74, y + 36, 560, FONT_SMALL, line, t->muted);
-        char sz[32];
-        sh_human_size(b->size, sz, sizeof sz);
+        gfx_text_ellipsis(ix + 74, y + 8, 480, FONT_BODY, backup_game_name(b), t->text);
         char date[32];
         sh_time_str(b->created_at, date, sizeof date);
-        char meta[96];
-        snprintf(meta, sizeof meta, "%s  -  %s", sz, date);
-        gfx_text(980, y + 22, FONT_SMALL, meta, t->muted);
+        char sz[32];
+        sh_human_size(b->size, sz, sizeof sz);
+        char line[220];
+        snprintf(line, sizeof line, "%s  -  %s  -  %s", b->title_id, date, sz);
+        gfx_text_ellipsis(ix + 74, y + 40, 560, FONT_SMALL, line, t->muted);
         if (b->external) draw_pill(1100, y + 44, "Checkpoint", t->card, t->accent2);
     }
     draw_scrollbar(1248, y0, visible * (row_h + 8), g.backup_count, visible, g.backup_scroll);
@@ -2086,6 +2124,8 @@ static void enter_screen(Screen sc)
 {
     g.screen = sc;
     g.stack_top = 0;
+    g.backup_select = false;
+    memset(g.backup_mark, 0, sizeof g.backup_mark);
     switch (sc) {
         case SC_HOME: refresh_stats(); break;
         case SC_INSTALLED: load_installed(); break;
@@ -2110,6 +2150,95 @@ static void enter_screen(Screen sc)
         case SC_DOWNLOADS: load_downloads(); break;
         default: break;
     }
+}
+
+static void backup_clear_marks(void)
+{
+    memset(g.backup_mark, 0, sizeof g.backup_mark);
+    g.backup_select = false;
+}
+
+static int backup_marked_count(void)
+{
+    int n = 0;
+    for (int i = 0; i < g.backup_count; i++) if (g.backup_mark[i]) n++;
+    return n;
+}
+
+static void do_delete_marked_backups(void)
+{
+    int done = 0;
+    for (int i = 0; i < g.backup_count; i++) {
+        if (!g.backup_mark[i]) continue;
+        sh_rm_rf(g.backups[i].path);
+        done++;
+    }
+    backup_clear_marks();
+    toast(done == 1 ? "1 backup deleted." : "Selected backups deleted.");
+    load_backups();
+}
+
+static bool bulk_restore_one(const BackupEntry* b, int prof)
+{
+    if (prof < 0 || prof >= g.profile_count) return false;
+    u64 app_id = strtoull(b->title_id, NULL, 16);
+    AccountUid uid = g.profiles[prof].uid;
+    SaveSlot slot = savefs_find_save(app_id, &uid);
+    char nx2path[600] = "";
+    bool has_nx2 = (savefs_nx2flow_path(app_id, &uid, nx2path, sizeof nx2path) == 0);
+    bool target_nx2 = false;
+    if (!slot.valid) {
+        if (!has_nx2) return false;
+        target_nx2 = true;
+        if (savefs_nx2flow_dest(app_id, &uid, nx2path, sizeof nx2path, true) != 0) return false;
+    }
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    char ts[32];
+    strftime(ts, sizeof ts, "%Y%m%d-%H%M%S", &tm);
+    char pre[512];
+    int k = 0;
+    do {
+        snprintf(pre, sizeof pre, SH_BACKUPS "/%s/pre-restore-%s%s%d", b->title_id, ts, k ? "-" : "", k);
+        k++;
+    } while (sh_dir_exists(pre) && k < 100);
+    if (!target_nx2) {
+        if (savefs_backup(&slot, pre, progress_cb) != 0) return false;
+    } else if (has_nx2) {
+        if (savefs_nx2flow_backup(app_id, &uid, pre, progress_cb) != 0) return false;
+    }
+    int rc = target_nx2 ? savefs_nx2flow_restore(app_id, &uid, b->path, progress_cb)
+                        : savefs_restore(&slot, b->path, progress_cb);
+    if (rc != 0) return false;
+    int mism = 0;
+    int vrc = target_nx2 ? savefs_nx2flow_verify(app_id, &uid, b->path, &mism, progress_cb)
+                         : savefs_verify(&slot, b->path, &mism, progress_cb);
+    return vrc == 0 && mism == 0;
+}
+
+static void do_bulk_restore(void)
+{
+    if (g.profile_count == 0) { toast("No console profiles found."); backup_clear_marks(); return; }
+    int prof = active_profile_index();
+    if (prof < 0 || prof >= g.profile_count) prof = 0;
+    int total = backup_marked_count();
+    int ok = 0, fail = 0, cur = 0;
+    for (int i = 0; i < g.backup_count; i++) {
+        if (!g.backup_mark[i]) continue;
+        cur++;
+        char line[160];
+        snprintf(line, sizeof line, "Restoring selected backups... %d/%d", cur, total);
+        busy_draw(line, 0, 0);
+        if (bulk_restore_one(&g.backups[i], prof)) ok++;
+        else fail++;
+    }
+    busy_done();
+    backup_clear_marks();
+    load_backups();
+    char msg[160];
+    snprintf(msg, sizeof msg, "Bulk restore complete: %d restored, %d failed.", ok, fail);
+    toast(msg);
 }
 
 static void do_delete_backup(void)
@@ -2295,7 +2424,7 @@ static bool handle_content_input(u64 down)
                     BackupEntry* b = local_backup_at(g.cur_tid, k);
                     if (b) {
                         if (g.profile_count == 0) { toast("No console profiles found."); return true; }
-                        start_restore_common(1, b->title_id, b->game_name, b->name, "", "", 0, b->path);
+                        start_restore_common(1, b->title_id, backup_game_name(b), b->name, "", "", 0, b->path);
                     }
                 }
                 if (down & HidNpadButton_Y) {
@@ -2357,13 +2486,50 @@ static bool handle_content_input(u64 down)
             }
             return true;
         case SC_BACKUPS:
+            if (down & HidNpadButton_Minus) {
+                g.backup_select = !g.backup_select;
+                if (!g.backup_select) memset(g.backup_mark, 0, sizeof g.backup_mark);
+                return true;
+            }
+            if (g.backup_select) {
+                if (g.backup_count > 0) {
+                    if (down & HidNpadButton_Up) g.backup_sel = (g.backup_sel + g.backup_count - 1) % g.backup_count;
+                    if (down & HidNpadButton_Down) g.backup_sel = (g.backup_sel + 1) % g.backup_count;
+                    if (down & HidNpadButton_A) {
+                        g.backup_mark[g.backup_sel] = !g.backup_mark[g.backup_sel];
+                    }
+                    if (down & HidNpadButton_X) {
+                        int marked = backup_marked_count();
+                        bool mark_all = marked < g.backup_count;
+                        for (int i = 0; i < g.backup_count; i++) g.backup_mark[i] = mark_all;
+                    }
+                    if (down & HidNpadButton_Y) {
+                        int marked = backup_marked_count();
+                        if (marked == 0) { toast("Mark at least one backup first (A)."); return true; }
+                        char msg[300];
+                        snprintf(msg, sizeof msg, "Delete %d selected backup%s? This cannot be undone.",
+                                 marked, marked == 1 ? "" : "s");
+                        ask_confirm(msg, 5);
+                    }
+                    if (down & HidNpadButton_ZR) {
+                        int marked = backup_marked_count();
+                        if (marked == 0) { toast("Mark at least one backup first (A)."); return true; }
+                        if (g.profile_count == 0) { toast("No console profiles found."); return true; }
+                        char msg[300];
+                        snprintf(msg, sizeof msg, "Restore %d selected backup%s? Current saves are backed up first.",
+                                 marked, marked == 1 ? "" : "s");
+                        ask_confirm(msg, 6);
+                    }
+                }
+                return true;
+            }
             if (g.backup_count > 0) {
                 if (down & HidNpadButton_Up) g.backup_sel = (g.backup_sel + g.backup_count - 1) % g.backup_count;
                 if (down & HidNpadButton_Down) g.backup_sel = (g.backup_sel + 1) % g.backup_count;
                 BackupEntry* b = &g.backups[g.backup_sel];
                 if (down & HidNpadButton_A) {
                     if (g.profile_count == 0) { toast("No console profiles found."); return true; }
-                    start_restore_common(1, b->title_id, b->game_name, b->name, "", "", 0, b->path);
+                    start_restore_common(1, b->title_id, backup_game_name(b), b->name, "", "", 0, b->path);
                 }
                 if (down & HidNpadButton_X) {
                     char nm[128] = "";
@@ -2563,6 +2729,8 @@ int ui_run(void)
                 else if (action == 2) do_delete_download();
                 else if (action == 3) do_logout();
                 else if (action == 4) do_delete_community();
+                else if (action == 5) do_delete_marked_backups();
+                else if (action == 6) do_bulk_restore();
             } else if (down & HidNpadButton_B) {
                 g.confirm_active = false;
             }
@@ -2575,7 +2743,11 @@ int ui_run(void)
             if (down & HidNpadButton_L) {
                 g.nav_focus = true;
             } else if (down & HidNpadButton_B) {
-                if (!pop_screen()) { /* stay */ }
+                if (g.screen == SC_BACKUPS && g.backup_select) {
+                    backup_clear_marks();
+                } else {
+                    if (!pop_screen()) { /* stay */ }
+                }
             } else if (down & HidNpadButton_L) {
                 nav_to((g.nav_sel + 8) % 9);
             } else if (down & HidNpadButton_R) {
