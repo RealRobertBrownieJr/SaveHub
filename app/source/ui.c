@@ -785,7 +785,7 @@ static void render_installed(void)
 {
     const Theme* t = &g.th;
     char sub[160];
-    snprintf(sub, sizeof sub, "%d installed titles  -  A: open game", g.title_count);
+    snprintf(sub, sizeof sub, "%d installed titles  -  A: open game  -  Y: backup all saves", g.title_count);
     draw_header("Installed Games", sub);
     int y0 = 136, row_h = 88, visible = 6;
     if (g.title_count == 0) {
@@ -864,12 +864,12 @@ static void render_browse(void)
 static void render_feed(bool trending)
 {
     const Theme* t = &g.th;
-    draw_header(trending ? "Trending Saves" : "Recently Uploaded",
+    draw_header(trending ? "Trending Saves" : "Your Recent Uploads",
                 trending ? "A: view details and restore  -  saves from every game in the community"
-                         : "A: view details and restore  -  X: delete your own upload");
+                         : "A: view details and restore  -  X: delete upload");
     int y0 = 136, row_h = 96, visible = 5;
     if (g.save_count == 0) {
-        gfx_text(300, 200, FONT_BODY, "No saves in the feed yet.", t->muted);
+        gfx_text(300, 200, FONT_BODY, trending ? "No saves in the feed yet." : "You have not uploaded any saves yet.", t->muted);
         return;
     }
     if (g.save_sel < g.save_scroll) g.save_scroll = g.save_sel;
@@ -1682,6 +1682,33 @@ static bool make_backup_for_title(int title_idx, int profile_idx, int source, ch
     return true;
 }
 
+static void backup_all_saves(void)
+{
+    if (g.profile_count == 0) { toast("No console profiles found."); return; }
+    int prof = active_profile_index();
+    if (prof < 0 || prof >= g.profile_count) prof = 0;
+    int ok = 0, skipped = 0, failed = 0;
+    for (int i = 0; i < g.title_count; i++) {
+        char line[160];
+        snprintf(line, sizeof line, "Backing up all saves... %d/%d", i + 1, g.title_count);
+        busy_draw(line, 0, 0);
+        char dir[512];
+        g.rs_msg[0] = 0;
+        if (make_backup_for_title(i, prof, 0, dir, sizeof dir)) {
+            ok++;
+        } else if (strstr(g.rs_msg, "No save data found")) {
+            skipped++;
+        } else {
+            failed++;
+        }
+    }
+    busy_done();
+    load_backups();
+    char msg[160];
+    snprintf(msg, sizeof msg, "Backup all complete: %d backed up, %d no save, %d failed.", ok, skipped, failed);
+    toast(msg);
+}
+
 static void start_restore_common(int mode, const char* tid, const char* name, const char* title, const char* uploader,
                                  const char* sha, int save_id, const char* src)
 {
@@ -2074,7 +2101,7 @@ static void enter_screen(Screen sc)
         case SC_RECENT: {
             busy_draw("Loading recent uploads...", 0, 0);
             reset_save_icons();
-            g.save_count = api_fetch_feed("recent", g.saves, API_MAX_SAVES);
+            g.save_count = api_fetch_my_recent(g_cfg.username, g.saves, API_MAX_SAVES);
             if (g.save_count < 0) { g.save_count = 0; toast("Cannot reach SaveHub server."); }
             g.save_sel = 0; g.save_scroll = 0; busy_done();
             break;
@@ -2108,9 +2135,9 @@ static void do_delete_community(void)
     int save_id = g.saves[g.save_sel].id;
     char err[128] = "";
     if (api_delete_save(save_id, err, sizeof err) == 0) {
-        toast("Your upload was deleted.");
+        toast("Upload deleted.");
         reset_save_icons();
-        g.save_count = api_fetch_feed("recent", g.saves, API_MAX_SAVES);
+        g.save_count = api_fetch_my_recent(g_cfg.username, g.saves, API_MAX_SAVES);
         refresh_stats();
         if (g.save_count < 0) g.save_count = 0;
         if (g.save_sel >= g.save_count) g.save_sel = g.save_count > 0 ? g.save_count - 1 : 0;
@@ -2149,6 +2176,7 @@ static bool handle_content_input(u64 down)
                 if (down & HidNpadButton_Up) g.title_sel = (g.title_sel + g.title_count - 1) % g.title_count;
                 if (down & HidNpadButton_Down) g.title_sel = (g.title_sel + 1) % g.title_count;
                 if (down & HidNpadButton_A) open_game_library(g.titles[g.title_sel].id, g.titles[g.title_sel].name, false);
+                if (down & HidNpadButton_Y) backup_all_saves();
             }
             return true;
         case SC_BROWSE:
@@ -2190,7 +2218,7 @@ static bool handle_content_input(u64 down)
                         return true;
                     }
                     char msg[300];
-                    snprintf(msg, sizeof msg, "Delete your upload \"%s\"? This cannot be undone.", s->title);
+                    snprintf(msg, sizeof msg, "Delete upload \"%s\"? This cannot be undone.", s->title);
                     ask_confirm(msg, 4);
                 }
             }

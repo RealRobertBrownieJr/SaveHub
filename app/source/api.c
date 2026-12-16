@@ -237,6 +237,23 @@ int api_fetch_feed(const char* type, ApiSave* out, int max)
     return n;
 }
 
+int api_fetch_my_recent(const char* username, ApiSave* out, int max)
+{
+    if (!username || !username[0]) return 0;
+    char ue[128] = "";
+    url_encode(username, ue, sizeof ue);
+    char path[320];
+    snprintf(path, sizeof path, "/api/v1/feed?type=recent&limit=%d&uploader=%s", max, ue);
+    char* resp = NULL;
+    int status = 0;
+    if (http_get(path, false, &resp, &status) != 0 || status != 200 || !resp) { free(resp); return -1; }
+    int n = 0;
+    struct { ApiSave* arr; int* n; int max; } c = {out, &n, max};
+    json_array_objects(resp, "saves", collect_save, &c);
+    free(resp);
+    return n;
+}
+
 int api_fetch_save(int id, ApiSave* out)
 {
     char path[128];

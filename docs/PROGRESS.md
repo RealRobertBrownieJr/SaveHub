@@ -35,3 +35,6 @@
 - Community catalogue + Installed Games now load icons for every visible row (no longer only selected row). Added restore diagnostics logging (savefs_mount rw/ro fallback + result, copy_in_rec mkdir/open/fwrite/fclose errno and path, savefs_restore totals) to debug.log.
 - Fix SysNAND restore EIO (-3): save data journal only fits limited uncommitted writes. Restore now reads save extra data journal size, wipes save dir via fsFsCleanDirectoryRecursively + commit, commits after every file and partway through large files (commit limit = journal_size - 1MB), matching Checkpoint. Sidebar restore confirm shows X toggle for auto-delete downloaded archive after restore (downloads source).
 - Auto-delete archive toggle on restore confirm now shown for community downloads too (X toggles; when on, community archive is not saved to Downloads and downloaded archive is deleted after restore).
+- Installed Games: Y backs up all saves for active profile (reports backed up / no save / failed).
+- Recently Uploaded now shows only the signed-in user's own uploads (feed uploader filter); X deletes an upload; title Your Recent Uploads.
+- Fixed /api/v1/feed uploader filter (saves.owner_id column) that returned 500.

@@ -1028,6 +1028,10 @@ class Handler(BaseHTTPRequestHandler):
                     (since, limit),
                 )
                 saves = [app.save_json(r) for r in rows]
+            elif q("uploader"):
+                saves = app.list_saves(
+                    "AND s.owner_id=(SELECT id FROM users WHERE username=? COLLATE NOCASE) ",
+                    [q("uploader")], "newest", limit, 0)
             else:
                 saves = app.list_saves("", [], "newest", limit, 0)
             return self.send_json(200, {"saves": saves, "count": len(saves), "type": kind})

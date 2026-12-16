@@ -55,6 +55,7 @@ typedef struct {
 int api_fetch_games(const char* query, ApiGame* out, int max);
 int api_fetch_saves(const char* title_id, const char* sort, const char* query, ApiSave* out, int max);
 int api_fetch_feed(const char* type, ApiSave* out, int max);
+int api_fetch_my_recent(const char* username, ApiSave* out, int max);
 int api_fetch_save(int id, ApiSave* out);
 int api_fetch_game(const char* title_id, ApiGame* out);
 /* Returns approved community save count, or -1 on failure; also stores it in *saves_out if non-NULL. */
