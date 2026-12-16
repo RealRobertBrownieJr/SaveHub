@@ -4,7 +4,7 @@ A community save-sharing homebrew app for **Nintendo Switch 2 and Nintendo Switc
 
 SaveHub lets you back up your game saves, share them with the community, browse and download saves uploaded by other players, and restore them safely. Everything is controller-first on the console, with no manual sign-in and no PC required.
 
-An official community backend is built into the app and used by default, so no setup is required. The backend can also be self-hosted; see [`docs/DEPLOY.md`](docs/DEPLOY.md).
+An official community backend is built into the app and used by default, so no setup is required. The backend can also be self-hosted for local cloud save storage without community saves; see [`docs/DEPLOY.md`](docs/DEPLOY.md).
 
 ---
 
