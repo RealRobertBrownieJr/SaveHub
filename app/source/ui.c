@@ -718,7 +718,7 @@ static void render_browse(void)
 {
     const Theme* t = &g.th;
     char sub[160];
-    snprintf(sub, sizeof sub, "%d community games  -  X: local backup  -  Y: share save  -  ZL: search%s%s", g.game_count,
+    snprintf(sub, sizeof sub, "%d community games  -  A: open  -  ZL: search%s%s", g.game_count,
              g.game_query[0] ? "  -  query: " : "", g.game_query);
     draw_header("Community Saves", sub);
     int y0 = 136, row_h = 74, visible = 7;
@@ -1823,19 +1823,6 @@ static bool handle_content_input(u64 down)
                 if (down & HidNpadButton_Up) g.game_sel = (g.game_sel + g.game_count - 1) % g.game_count;
                 if (down & HidNpadButton_Down) g.game_sel = (g.game_sel + 1) % g.game_count;
                 if (down & HidNpadButton_A) open_game_library(g.games[g.game_sel].title_id, g.games[g.game_sel].name);
-                if (down & HidNpadButton_X) {
-                    int ti = find_title(g.games[g.game_sel].title_id);
-                    if (ti < 0) { toast("Game is not installed on this console."); return true; }
-                    if (g.profile_count == 0) { toast("No console profiles found."); return true; }
-                    char dir[512];
-                    if (make_backup_for_title(ti, 0, dir, sizeof dir)) toast("Local backup created.");
-                    else toast(g.rs_msg);
-                }
-                if (down & HidNpadButton_Y) {
-                    int ti = find_title(g.games[g.game_sel].title_id);
-                    if (ti < 0) { toast("Game is not installed on this console."); return true; }
-                    upload_begin(ti);
-                }
                 if (down & HidNpadButton_ZL) {
                     char q[128] = "";
                     if (prompt_text("Search games", "Leave empty to show all", g.game_query, q, sizeof q, false, 80)) {
