@@ -805,73 +805,83 @@ static void render_game(void)
     static const char* sorts[] = {"Popular", "Top Rated", "Newest", "Most Downloaded"};
     int lb_count = backups_for(g.cur_tid);
     char sub[220];
-    snprintf(sub, sizeof sub, "%d local backup%s  -  %d community save%s  -  Left/Right: section",
+    snprintf(sub, sizeof sub, "%d backup%s  -  %d community save%s  -  Left/Right: section",
              lb_count, lb_count == 1 ? "" : "s", g.save_count, g.save_count == 1 ? "" : "s");
     draw_header(g.cur_name[0] ? g.cur_name : g.cur_tid, sub);
 
-    /* ---- Local saves section ---- */
+    /* ---- Local saves (current console save) ---- */
     bool sec0 = (g.game_section == 0);
     int cur_prof = active_profile_index();
     SaveSlot cur_slot = current_save_for_tid(g.cur_tid, &cur_prof);
-    int ltotal = 1 + lb_count; /* row 0 = current console save, rest = backups */
     gfx_fill(300, 138, 8, 8, sec0 ? t->accent : t->stroke);
     gfx_text(318, 130, FONT_SMALL, "LOCAL SAVES", sec0 ? t->text : t->muted);
-    gfx_text(760, 130, FONT_SMALL, "A backup/restore  -  X backup now  -  Y upload", t->muted);
-    int ly0 = 158, lrow_h = 80, lvisible = 2;
-    if (g.lb_sel >= ltotal) g.lb_sel = ltotal - 1;
-    if (g.lb_sel < g.lb_scroll) g.lb_scroll = g.lb_sel;
-    if (g.lb_sel >= g.lb_scroll + lvisible) g.lb_scroll = g.lb_sel - lvisible + 1;
-    for (int i = 0; i < lvisible; i++) {
-        int idx = g.lb_scroll + i;
-        if (idx >= ltotal) break;
-        int y = ly0 + i * (lrow_h + 8);
-        bool sel = sec0 && idx == g.lb_sel;
-        gfx_rrect(288, y, 952, lrow_h, 16, sel ? t->card_hi : t->card);
-            if (sel) gfx_fill(288, y + 12, 4, lrow_h - 24, t->accent);
-        if (idx == 0) {
-            char nm[64];
-            sh_strcpy(nm, sizeof nm, g.profile_count > 0 ? g.profiles[cur_prof].nickname : "Console");
-            char line[200];
-            if (cur_slot.valid) {
-                char sz[32];
-                sh_human_size(cur_slot.size, sz, sizeof sz);
-                snprintf(line, sizeof line, "Current save  -  %s  -  %s", nm, sz);
-                gfx_text_ellipsis(312, y + 10, 620, FONT_BODY, line, t->text);
-                gfx_text(312, y + 44, FONT_SMALL, "Live save data on this console. A: backup now  -  Y: upload", t->muted);
-                draw_pill(1040, y + 22, "current save", t->card, t->success);
-            } else {
-                gfx_text_ellipsis(312, y + 10, 620, FONT_BODY, "Current save  -  no save data", t->muted);
-                snprintf(line, sizeof line, "No save data for %s. Launch the game once first.", nm);
-                gfx_text_ellipsis(312, y + 44, 620, FONT_SMALL, line, t->muted);
-                draw_pill(1040, y + 22, "no save yet", t->card, t->muted);
-            }
+    gfx_text(760, 130, FONT_SMALL, "A: backup now  -  Y: upload", t->muted);
+    int ly0 = 156, lrow_h = 76;
+    gfx_rrect(288, ly0, 952, lrow_h, 16, sec0 ? t->card_hi : t->card);
+    if (sec0) gfx_fill(288, ly0 + 12, 4, lrow_h - 24, t->accent);
+    {
+        char nm[64];
+        sh_strcpy(nm, sizeof nm, g.profile_count > 0 ? g.profiles[cur_prof].nickname : "Console");
+        char line[200];
+        if (cur_slot.valid) {
+            char sz[32];
+            sh_human_size(cur_slot.size, sz, sizeof sz);
+            snprintf(line, sizeof line, "Current save  -  %s  -  %s", nm, sz);
+            gfx_text_ellipsis(312, ly0 + 10, 620, FONT_BODY, line, t->text);
+            gfx_text(312, ly0 + 44, FONT_SMALL, "Live save data on this console. A: backup now  -  Y: upload", t->muted);
+            draw_pill(1040, ly0 + 22, "current save", t->card, t->success);
         } else {
-            BackupEntry* b = local_backup_at(g.cur_tid, idx - 1);
+            gfx_text_ellipsis(312, ly0 + 10, 620, FONT_BODY, "Current save  -  no save data", t->muted);
+            snprintf(line, sizeof line, "No save data for %s. Launch the game once first.", nm);
+            gfx_text_ellipsis(312, ly0 + 44, 620, FONT_SMALL, line, t->muted);
+            draw_pill(1040, ly0 + 22, "no save yet", t->card, t->muted);
+        }
+    }
+
+    /* ---- Backups ---- */
+    bool sec1 = (g.game_section == 1);
+    gfx_fill(300, 250, 8, 8, sec1 ? t->accent : t->stroke);
+    gfx_text(318, 242, FONT_SMALL, "BACKUPS", sec1 ? t->text : t->muted);
+    gfx_text(760, 242, FONT_SMALL, "A: restore  -  Y: upload", t->muted);
+    int by0 = 268, brow_h = 70, bvisible = 2;
+    if (lb_count == 0) {
+        gfx_rrect(288, by0, 952, brow_h, 16, t->card);
+        gfx_text(316, by0 + 24, FONT_SMALL, "No local backups yet. Press A on Current save to make one.", t->muted);
+    } else {
+        if (g.lb_sel >= lb_count) g.lb_sel = lb_count - 1;
+        if (g.lb_sel < g.lb_scroll) g.lb_scroll = g.lb_sel;
+        if (g.lb_sel >= g.lb_scroll + bvisible) g.lb_scroll = g.lb_sel - bvisible + 1;
+        for (int i = 0; i < bvisible; i++) {
+            int idx = g.lb_scroll + i;
+            BackupEntry* b = local_backup_at(g.cur_tid, idx);
             if (!b) break;
-            gfx_text_ellipsis(312, y + 10, 580, FONT_BODY, b->name, t->text);
+            int y = by0 + i * (brow_h + 8);
+            bool sel = sec1 && idx == g.lb_sel;
+            gfx_rrect(288, y, 952, brow_h, 16, sel ? t->card_hi : t->card);
+            if (sel) gfx_fill(288, y + 12, 4, brow_h - 24, t->accent);
+            gfx_text_ellipsis(312, y + 8, 580, FONT_BODY, b->name, t->text);
             char sz[32];
             sh_human_size(b->size, sz, sizeof sz);
             char meta[160];
             snprintf(meta, sizeof meta, "%s  -  %s", sz, b->external ? "Checkpoint" : "SaveHub backup");
-            gfx_text(312, y + 44, FONT_SMALL, meta, t->muted);
-            draw_pill(980, y + 22, "A  Restore", t->card, t->accent2);
-            draw_pill(1120, y + 22, "Y  Upload", t->card, t->accent2);
+            gfx_text(312, y + 38, FONT_SMALL, meta, t->muted);
+            draw_pill(1040, y + 16, "A Restore", t->card, t->accent2);
         }
+        draw_scrollbar(1248, by0, bvisible * (brow_h + 8), lb_count, bvisible, g.lb_scroll);
     }
-    draw_scrollbar(1248, ly0, lvisible * (lrow_h + 8), ltotal, lvisible, g.lb_scroll);
 
-    /* ---- Community saves section ---- */
-    bool sec1 = (g.game_section == 1);
-    gfx_fill(300, 360, 8, 8, sec1 ? t->accent2 : t->stroke);
-    gfx_text(318, 352, FONT_SMALL, "COMMUNITY SAVES", sec1 ? t->text : t->muted);
+    /* ---- Community saves ---- */
+    bool sec2 = (g.game_section == 2);
+    gfx_fill(300, 440, 8, 8, sec2 ? t->accent2 : t->stroke);
+    gfx_text(318, 432, FONT_SMALL, "COMMUNITY SAVES", sec2 ? t->text : t->muted);
     char hint[220];
     snprintf(hint, sizeof hint, "sort: %s (X)  -  Y: search%s%s", sorts[g.save_sort_idx % 4],
              g.save_query[0] ? "  -  query: " : "", g.save_query);
-    gfx_text_ellipsis(760, 352, 460, FONT_SMALL, hint, t->muted);
-    int y0 = 380, row_h = 90, visible = 3;
+    gfx_text_ellipsis(760, 432, 460, FONT_SMALL, hint, t->muted);
+    int y0 = 458, row_h = 76, visible = 3;
     if (g.save_count == 0) {
         gfx_rrect(288, y0, 952, row_h, 16, t->card);
-        gfx_text(316, y0 + 30, FONT_SMALL, "No community saves for this game yet. Back up and upload yours with Y on Local Saves.", t->muted);
+        gfx_text(316, y0 + 26, FONT_SMALL, "No community saves for this game yet. Upload yours from Local Saves or Backups (Y).", t->muted);
     } else {
         if (g.save_sel < g.save_scroll) g.save_scroll = g.save_sel;
         if (g.save_sel >= g.save_scroll + visible) g.save_scroll = g.save_sel - visible + 1;
@@ -880,30 +890,30 @@ static void render_game(void)
             if (idx >= g.save_count) break;
             const ApiSave* s = &g.saves[idx];
             int y = y0 + i * (row_h + 8);
-            bool sel = sec1 && idx == g.save_sel;
+            bool sel = sec2 && idx == g.save_sel;
             gfx_rrect(288, y, 952, row_h, 16, sel ? t->card_hi : t->card);
             if (sel) {
                 gfx_fill(288, y + 12, 4, row_h - 24, t->accent2);
                 save_icon(idx);
             }
             int ix = 306;
-            if (g.save_icons[idx].px) gfx_image_draw_round(&g.save_icons[idx], ix, y + 14, 62, 62, 14);
+            if (g.save_icons[idx].px) gfx_image_draw_round(&g.save_icons[idx], ix, y + 12, 52, 52, 12);
             else {
-                gfx_rrect(ix, y + 14, 62, 62, 14, t->card_hi);
+                gfx_rrect(ix, y + 12, 52, 52, 12, t->card_hi);
                 char init[2] = { s->game_name[0] ? s->game_name[0] : '?', 0 };
-                gfx_text(ix + 20, y + 26, FONT_HEAD, init, t->accent);
+                gfx_text(ix + 16, y + 22, FONT_HEAD, init, t->accent);
             }
-            int tx = ix + 76;
-            gfx_text_ellipsis(tx, y + 8, 600, FONT_BODY, s->title, t->text);
+            int tx = ix + 64;
+            gfx_text_ellipsis(tx, y + 6, 600, FONT_BODY, s->title, t->text);
             char line[240];
             snprintf(line, sizeof line, "by %s  -  %s", s->uploader, s->game_version[0] ? s->game_version : "any version");
-            gfx_text_ellipsis(tx, y + 36, 560, FONT_SMALL, line, t->muted);
+            gfx_text_ellipsis(tx, y + 30, 560, FONT_SMALL, line, t->muted);
             char sz[32];
             sh_human_size((uint64_t)s->file_size, sz, sizeof sz);
             char meta[200];
             snprintf(meta, sizeof meta, "%s  -  %d downloads  -  rating %.1f (%d)", sz, s->downloads, s->rating, s->rating_count);
-            gfx_text_ellipsis(tx, y + 62, 580, FONT_SMALL, meta, t->muted);
-            draw_stars(1080, y + 62, s->rating, t->warn, t->stroke);
+            gfx_text_ellipsis(tx, y + 52, 580, FONT_SMALL, meta, t->muted);
+            draw_stars(1120, y + 52, s->rating, t->warn, t->stroke);
         }
         draw_scrollbar(1248, y0, visible * (row_h + 8), g.save_count, visible, g.save_scroll);
     }
@@ -1819,43 +1829,36 @@ static bool handle_content_input(u64 down)
             return true;
         case SC_GAME: {
             int lb_count = backups_for(g.cur_tid);
-            int ltotal = 1 + lb_count;
-            if (down & HidNpadButton_Left) { if (g.game_section == 1) g.game_section = 0; }
-            if (down & HidNpadButton_Right) { if (g.game_section == 0) g.game_section = 1; }
+            int ti = find_title(g.cur_tid);
+            if (down & HidNpadButton_Left) g.game_section = (g.game_section + 2) % 3;
+            if (down & HidNpadButton_Right) g.game_section = (g.game_section + 1) % 3;
             if (g.game_section == 0) {
-                if (down & HidNpadButton_Up) g.lb_sel = (g.lb_sel + ltotal - 1) % ltotal;
-                if (down & HidNpadButton_Down) g.lb_sel = (g.lb_sel + 1) % ltotal;
-                if (g.lb_sel >= ltotal) g.lb_sel = 0;
-                int ti = find_title(g.cur_tid);
-                if (down & HidNpadButton_X) {
+                if (down & HidNpadButton_A) {
                     if (ti < 0) { toast("Game is not installed on this console."); return true; }
                     if (g.profile_count == 0) { toast("No console profiles found."); return true; }
                     char dir[512];
                     if (make_backup_for_title(ti, active_profile_index(), dir, sizeof dir)) toast("Local backup created.");
                     else toast(g.rs_msg);
                 }
-                if (down & HidNpadButton_A) {
-                    if (g.lb_sel == 0) {
-                        if (ti < 0) { toast("Game is not installed on this console."); return true; }
-                        if (g.profile_count == 0) { toast("No console profiles found."); return true; }
-                        char dir[512];
-                        if (make_backup_for_title(ti, active_profile_index(), dir, sizeof dir)) toast("Local backup created.");
-                        else toast(g.rs_msg);
-                    } else {
-                        BackupEntry* b = local_backup_at(g.cur_tid, g.lb_sel - 1);
+                if (down & HidNpadButton_Y) {
+                    if (ti < 0) { toast("Game is not installed on this console."); return true; }
+                    upload_begin(ti);
+                }
+            } else if (g.game_section == 1) {
+                if (lb_count > 0) {
+                    if (down & HidNpadButton_Up) g.lb_sel = (g.lb_sel + lb_count - 1) % lb_count;
+                    if (down & HidNpadButton_Down) g.lb_sel = (g.lb_sel + 1) % lb_count;
+                    if (down & HidNpadButton_A) {
+                        BackupEntry* b = local_backup_at(g.cur_tid, g.lb_sel);
                         if (b) {
                             if (g.profile_count == 0) { toast("No console profiles found."); return true; }
                             start_restore_common(1, b->title_id, b->game_name, b->name, "", "", 0, b->path);
                         }
                     }
-                }
-                if (down & HidNpadButton_Y) {
-                    if (ti < 0) { toast("Game is not installed on this console."); return true; }
-                    if (g.lb_sel == 0) {
-                        upload_begin(ti);
-                    } else {
-                        BackupEntry* b = local_backup_at(g.cur_tid, g.lb_sel - 1);
+                    if (down & HidNpadButton_Y) {
+                        BackupEntry* b = local_backup_at(g.cur_tid, g.lb_sel);
                         if (b) {
+                            if (ti < 0) { toast("Game is not installed on this console."); return true; }
                             if (b->external) { toast("Checkpoint backups are read-only here."); return true; }
                             upload_begin(ti);
                             sh_strcpy(g.up_dir, sizeof g.up_dir, b->path);
@@ -2077,9 +2080,7 @@ int ui_init(void)
     theme_set(g_cfg.theme);
     load_installed();
     load_backups();
-    if (g.profile_count > 0) {
-        profile_ensure(false);
-    }
+    sh_log("ui_init done titles=%d profiles=%d backups=%d", g.title_count, g.profile_count, g.backup_count);
     return 0;
 }
 
@@ -2087,6 +2088,15 @@ int ui_run(void)
 {
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     padInitializeDefault(&g_pad);
+    /* Draw first frame before any network work so startup never shows a blank screen. */
+    gfx_begin();
+    draw_all();
+    gfx_end();
+    sh_log("ui_run first frame drawn");
+    if (g.profile_count > 0) {
+        profile_ensure(false);
+    }
+    sh_log("ui_run profile_ensure done");
     while (appletMainLoop()) {
         padUpdate(&g_pad);
         u64 down = padGetButtonsDown(&g_pad);
