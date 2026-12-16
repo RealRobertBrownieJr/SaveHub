@@ -34,6 +34,13 @@ void cfg_defaults(void)
     g_cfg.theme = 0;
 }
 
+bool cfg_server_is_default(void)
+{
+    char def[256];
+    default_server_url(def, sizeof def);
+    return strcmp(def, g_cfg.server) == 0;
+}
+
 void cfg_load(void)
 {
     cfg_defaults();

@@ -710,7 +710,8 @@ static void draw_sidebar(void)
     gfx_text(44, fy + 10, FONT_SMALL, logged ? g_cfg.username : "Not connected", t->text);
     char srv[80];
     sh_strcpy(srv, sizeof srv, g_cfg.server);
-    gfx_text_ellipsis(28, fy + 32, 200, FONT_SMALL, srv, t->muted);
+    gfx_text_ellipsis(28, fy + 32, 200, FONT_SMALL,
+                      cfg_server_is_default() ? "Community server" : srv, t->muted);
 }
 
 static void draw_header(const char* title, const char* subtitle)
@@ -1618,7 +1619,8 @@ static void render_profile(void)
     }
     gfx_rrect(288, y + 300, 952, 84, 18, t->card);
     gfx_text(318, y + 318, FONT_SMALL, "Server", t->muted);
-    gfx_text_ellipsis(318, y + 344, 880, FONT_SMALL, g_cfg.server, t->text);
+    gfx_text_ellipsis(318, y + 344, 880, FONT_SMALL,
+                      cfg_server_is_default() ? "Community server (built-in)" : g_cfg.server, t->text);
 }
 
 static void render_settings(void)
@@ -1628,7 +1630,8 @@ static void render_settings(void)
     int y = 150;
     gfx_rrect(288, y, 952, 88, 18, t->card);
     gfx_text(312, y + 16, FONT_BODY, "Server URL", t->text);
-    gfx_text_ellipsis(312, y + 48, 760, FONT_SMALL, g_cfg.server, t->muted);
+    gfx_text_ellipsis(312, y + 48, 760, FONT_SMALL,
+                      cfg_server_is_default() ? "Community server (built-in)" : g_cfg.server, t->muted);
     draw_pill(1120, y + 28, "A  Edit", t->card_hi, t->accent2);
     y += 104;
     gfx_rrect(288, y, 952, 88, 18, t->card);

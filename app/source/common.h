@@ -36,6 +36,7 @@ extern ShConfig g_cfg;
 void cfg_defaults(void);
 void cfg_load(void);
 int  cfg_save(void);
+bool cfg_server_is_default(void);
 
 void sh_strcpy(char* dst, size_t cap, const char* src);
 void sh_trim(char* s);
