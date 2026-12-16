@@ -16,6 +16,7 @@ int http_request(const char* method, const char* path, bool auth,
                  int* status_out, char** resp_out, size_t* resp_len_out, size_t resp_cap);
 
 int http_download(const char* path, const char* dest_path, HttpProgressFn fn, int* status_out);
+void http_set_upload_progress(HttpProgressFn fn);
 int http_get(const char* path, bool auth, char** resp_out, int* status_out);
 int http_post_json(const char* path, bool auth, const char* json, char** resp_out, int* status_out);
 int http_put_bytes(const char* path, bool auth, const char* content_type,

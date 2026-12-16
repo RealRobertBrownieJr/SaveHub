@@ -14,6 +14,10 @@
 #include <netdb.h>
 #include <arpa/inet.h>
 
+static HttpProgressFn g_upload_progress = NULL;
+
+void http_set_upload_progress(HttpProgressFn fn) { g_upload_progress = fn; }
+
 typedef struct {
     char host[128];
     int port;
@@ -102,9 +106,10 @@ typedef struct {
 
 static int sr_fill(SockReader* r)
 {
-    if (r->pos < r->len) return 0;
+    if (r->pos < r->len) return 1;
     if (r->eof) return 0;
     ssize_t n = recv(r->sock, r->buf, sizeof r->buf, 0);
+    if (n < 0) sh_log("http recv error errno=%d", errno);
     if (n <= 0) { r->eof = true; r->pos = r->len = 0; return 0; }
     r->pos = 0;
     r->len = (size_t)n;
@@ -180,8 +185,12 @@ static int build_and_send(const char* method, const char* path, bool auth,
         if (!f) { close(s); return -6; }
         uint8_t buf[64 * 1024];
         size_t got;
+        uint64_t sent = 0;
+        if (g_upload_progress) g_upload_progress(0, content_len);
         while ((got = fread(buf, 1, sizeof buf, f)) > 0) {
             if (send_all(s, buf, got) != 0) { fclose(f); close(s); return -5; }
+            sent += got;
+            if (g_upload_progress) g_upload_progress(sent, content_len);
         }
         fclose(f);
     }
@@ -194,9 +203,9 @@ static int read_headers(SockReader* r, long long* cl)
 {
     char line[1024];
     int len = sr_line(r, line, sizeof line);
-    if (len <= 0) return -1;
+    if (len <= 0) { sh_log("http read_headers: empty status line len=%d errno=%d", len, errno); return -1; }
     int status = 0;
-    if (sscanf(line, "HTTP/%*s %d", &status) != 1) return -1;
+    if (sscanf(line, "HTTP/%*s %d", &status) != 1) { sh_log("http read_headers: bad status line [%.120s]", line); return -1; }
     *cl = -1;
     for (;;) {
         len = sr_line(r, line, sizeof line);

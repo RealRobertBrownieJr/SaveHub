@@ -295,6 +295,7 @@ int api_device_auth(const char* device_key, const char* display_name, ApiAuthRes
     char* resp = NULL;
     int status = 0;
     int rc = http_post_json("/api/v1/auth/device", false, body, &resp, &status);
+    sh_log("device_auth rc=%d status=%d resp=%.160s", rc, status, resp ? resp : "(null)");
     if (rc != 0) { set_err(out->error, sizeof out->error, "network error: cannot reach server"); free(resp); return -1; }
     if (status != 200 && status != 201) {
         if (!get_err(resp, out->error, sizeof out->error)) set_err(out->error, sizeof out->error, "device sign-in failed");

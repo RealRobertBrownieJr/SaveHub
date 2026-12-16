@@ -50,5 +50,6 @@ void sh_json_escape(const char* in, char* out, size_t cap);
 bool sh_json_get_str(const char* json, const char* key, char* out, size_t cap);
 bool sh_json_get_num(const char* json, const char* key, double* out);
 void sh_sanitize_name(const char* in, char* out, size_t cap);
+void sh_log(const char* fmt, ...);
 
 #endif

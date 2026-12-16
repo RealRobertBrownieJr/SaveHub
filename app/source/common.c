@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <time.h>
+#include <stdarg.h>
 
 ShConfig g_cfg;
 
@@ -287,6 +288,18 @@ bool sh_json_get_num(const char* json, const char* key, double* out)
     if (end == v) return false;
     if (out) *out = d;
     return true;
+}
+
+void sh_log(const char* fmt, ...)
+{
+    FILE* f = fopen(SH_ROOT "/debug.log", "a");
+    if (!f) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fclose(f);
 }
 
 void sh_sanitize_name(const char* in, char* out, size_t cap)

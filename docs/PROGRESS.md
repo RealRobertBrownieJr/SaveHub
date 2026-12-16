@@ -13,3 +13,4 @@
 - Installed titles fix: `nsInitialize()`/`nsExit()` added in main.c (nsListApplicationRecord requires ns service; proven by ns2mcp core.c).
 - Text quality: 2x2 oversampling + bilinear alpha sampling; home cards/sidebar use ellipsis and redesigned card layout.
 - Device identity: backend `POST /auth/device` + `PATCH /users/me`, `devices` table; tests 12/12. Console auto-provisions per Switch profile with a random 64-hex key stored in `profile_keys` config; display name = Switch nickname; Profile screen edits SaveHub username only.
+- Design notes (next batch): Installed Games page -> two sections: Local saves and Community saves; rename Browse Games to Community Saves.
