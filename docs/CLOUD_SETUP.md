@@ -9,7 +9,12 @@ Two paths:
   - `loca.lt` is used because your DNS filter blocks `lhr.life`, `trycloudflare`, `serveo`, `pinggy` subdomains.
   - Console: Settings -> Server URL -> printed `https://*.loca.lt` URL.
   - Limits: PC must stay on, URL changes per tunnel restart, catbox files cannot be deleted remotely (anonymous).
-- **Option B (permanent, needs accounts):** Oracle Cloud VM + Cloudflare R2 + your domain, as below.
+- **Option B (permanent, cheap, no domain purchase):** any Ubuntu VPS + `https://<VPS_IP>.sslip.io` (resolves through your
+  DNS filter, Caddy gets a Let's Encrypt cert automatically) + catbox storage. One command on the VPS:
+  `sudo bash tools/deploy_vps.sh <VPS_IP>.sslip.io`.
+  VPS picks with no real-info/KYC requirements: BuyVM (crypto), BitLaunch (crypto), Njalla (crypto), or any €4/mo provider.
+  Optional later: Cloudflare R2 (needs Cloudflare account) — set `SAVEHUB_STORAGE=r2` + `SAVEHUB_R2_*` in `.env`.
+- **Option C (Oracle free VM):** below, requires real-info signup.
 
 ---
 
