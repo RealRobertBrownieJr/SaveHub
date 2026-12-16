@@ -16,6 +16,8 @@ int main(int argc, char** argv)
     }
     if (R_FAILED(nifmInitialize(NifmServiceType_User))) { /* network may still work */ }
     if (R_FAILED(socketInitializeDefault())) { /* offline mode still works for local backups */ }
+    bool has_ssl = R_SUCCEEDED(sslInitialize(3));
+    if (!has_ssl) sh_log("sslInitialize failed");
     bool has_ns = R_SUCCEEDED(nsInitialize());
     if (R_FAILED(accountInitialize(AccountServiceType_Application))) { /* profile list empty */ }
 
@@ -41,6 +43,7 @@ int main(int argc, char** argv)
 
     accountExit();
     if (has_ns) nsExit();
+    if (has_ssl) sslExit();
     socketExit();
     nifmExit();
     romfsExit();

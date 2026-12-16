@@ -21,6 +21,7 @@ void http_set_upload_progress(HttpProgressFn fn) { g_upload_progress = fn; }
 typedef struct {
     char host[128];
     int port;
+    bool tls;
     char base[192];
 } Url;
 
@@ -29,10 +30,8 @@ static int parse_url(const char* url, Url* u)
     memset(u, 0, sizeof *u);
     const char* p = url;
     if (!strncmp(p, "http://", 7)) p += 7;
-    else if (!strncmp(p, "https://", 8)) {
-        /* HTTPS transport not yet wired in this build */
-        return -2;
-    } else return -1;
+    else if (!strncmp(p, "https://", 8)) { p += 8; u->tls = true; }
+    else return -1;
     const char* slash = strchr(p, '/');
     const char* colon = strchr(p, ':');
     if (colon && (!slash || colon < slash)) {
@@ -44,7 +43,7 @@ static int parse_url(const char* url, Url* u)
         size_t hl = slash ? (size_t)(slash - p) : strlen(p);
         if (hl >= sizeof u->host) return -1;
         memcpy(u->host, p, hl); u->host[hl] = 0;
-        u->port = 80;
+        u->port = u->tls ? 443 : 80;
     }
     if (slash) {
         sh_strcpy(u->base, sizeof u->base, slash);
@@ -53,6 +52,28 @@ static int parse_url(const char* url, Url* u)
     }
     if (u->port <= 0 || u->port > 65535) return -1;
     return 0;
+}
+
+typedef struct {
+    int sock;          /* original socket */
+    int ssl_fd;        /* descriptor returned by sslConnectionSetSocketDescriptor, -1 if none */
+    bool tls;
+    SslContext ctx;
+    SslConnection conn;
+} Conn;
+
+static void conn_close(Conn* c)
+{
+    if (c->tls) {
+        sslConnectionClose(&c->conn);
+        sslContextClose(&c->ctx);
+        if (c->ssl_fd >= 0) close(c->ssl_fd);
+        c->tls = false;
+    } else if (c->sock >= 0) {
+        close(c->sock);
+    }
+    c->sock = -1;
+    c->ssl_fd = -1;
 }
 
 static int connect_server(int* sock_out)
@@ -85,12 +106,85 @@ static int connect_server(int* sock_out)
     return 0;
 }
 
-static int send_all(int s, const void* data, size_t len)
+/* Opens a connection to the configured server, performing TLS handshake when using https://. */
+static int conn_open(Conn* c)
+{
+    memset(c, 0, sizeof *c);
+    c->sock = -1;
+    c->ssl_fd = -1;
+    Url u;
+    if (parse_url(g_cfg.server, &u) != 0) return -1;
+    int s = -1;
+    int rc = connect_server(&s);
+    if (rc != 0) return rc;
+    c->sock = s;
+    if (u.tls) {
+        Result r = sslCreateContext(&c->ctx, SslVersion_TlsV12 | SslVersion_TlsV13);
+        if (R_FAILED(r)) {
+            sh_log("https sslCreateContext failed 0x%x", r);
+            conn_close(c);
+            return -11;
+        }
+        r = sslContextCreateConnection(&c->ctx, &c->conn);
+        if (R_FAILED(r)) {
+            sh_log("https sslContextCreateConnection failed 0x%x", r);
+            conn_close(c);
+            return -11;
+        }
+        c->tls = true;
+        int out_fd = -1;
+        r = sslConnectionSetSocketDescriptor(&c->conn, s, &out_fd);
+        c->ssl_fd = out_fd;
+        if (R_FAILED(r)) {
+            sh_log("https sslConnectionSetSocketDescriptor failed 0x%x", r);
+            conn_close(c);
+            return -11;
+        }
+        r = sslConnectionSetHostName(&c->conn, u.host, (u32)strlen(u.host));
+        if (R_FAILED(r)) {
+            sh_log("https sslConnectionSetHostName failed 0x%x", r);
+            conn_close(c);
+            return -11;
+        }
+        r = sslConnectionSetVerifyOption(&c->conn, SslVerifyOption_PeerCa | SslVerifyOption_HostName | SslVerifyOption_DateCheck);
+        if (R_FAILED(r)) {
+            sh_log("https sslConnectionSetVerifyOption failed 0x%x", r);
+            conn_close(c);
+            return -11;
+        }
+        r = sslConnectionSetIoMode(&c->conn, SslIoMode_Blocking);
+        if (R_FAILED(r)) {
+            sh_log("https sslConnectionSetIoMode failed 0x%x", r);
+            conn_close(c);
+            return -11;
+        }
+        u32 out_size = 0, total_certs = 0;
+        r = sslConnectionDoHandshake(&c->conn, &out_size, &total_certs, NULL, 0);
+        if (R_FAILED(r)) {
+            sh_log("https handshake failed 0x%x host=%s", r, u.host);
+            conn_close(c);
+            return -12;
+        }
+        sh_log("https handshake ok host=%s", u.host);
+    }
+    return 0;
+}
+
+static int send_all(Conn* c, const void* data, size_t len)
 {
     const uint8_t* p = (const uint8_t*)data;
     while (len > 0) {
-        ssize_t n = send(s, p, len, 0);
-        if (n <= 0) return -1;
+        ssize_t n;
+        if (c->tls) {
+            u32 chunk = len > 0x10000 ? 0x10000 : (u32)len;
+            u32 wrote = 0;
+            Result r = sslConnectionWrite(&c->conn, p, chunk, &wrote);
+            if (R_FAILED(r) || wrote == 0) return -1;
+            n = (ssize_t)wrote;
+        } else {
+            n = send(c->sock, p, len, 0);
+            if (n <= 0) return -1;
+        }
         p += n;
         len -= (size_t)n;
     }
@@ -98,7 +192,7 @@ static int send_all(int s, const void* data, size_t len)
 }
 
 typedef struct {
-    int sock;
+    Conn* c;
     uint8_t buf[8192];
     size_t pos, len;
     bool eof;
@@ -108,7 +202,15 @@ static int sr_fill(SockReader* r)
 {
     if (r->pos < r->len) return 1;
     if (r->eof) return 0;
-    ssize_t n = recv(r->sock, r->buf, sizeof r->buf, 0);
+    ssize_t n;
+    if (r->c->tls) {
+        u32 got = 0;
+        Result res = sslConnectionRead(&r->c->conn, r->buf, (u32)sizeof r->buf, &got);
+        if (R_FAILED(res)) { sh_log("https read failed 0x%x", res); got = 0; }
+        n = (ssize_t)got;
+    } else {
+        n = recv(r->c->sock, r->buf, sizeof r->buf, 0);
+    }
     if (n < 0) sh_log("http recv error errno=%d", errno);
     if (n <= 0) { r->eof = true; r->pos = r->len = 0; return 0; }
     r->pos = 0;
@@ -150,20 +252,25 @@ static int build_and_send(const char* method, const char* path, bool auth,
                           const char* content_type, size_t content_len,
                           const uint8_t* body, size_t body_len,
                           const char* body_file, const char* sha256_header,
-                          int* sock_out)
+                          Conn* conn)
 {
     Url u;
     if (parse_url(g_cfg.server, &u) != 0) return -1;
-    int s = -1;
-    int rc = connect_server(&s);
+    int rc = conn_open(conn);
     if (rc != 0) return rc;
     char url[400];
     if (path[0] == '/') snprintf(url, sizeof url, "%s%s", u.base, path);
     else snprintf(url, sizeof url, "%s/%s", u.base, path);
     char hdr[1024];
     int n = snprintf(hdr, sizeof hdr,
-        "%s %s HTTP/1.1\r\nHost: %s:%d\r\nUser-Agent: SaveHub/%s\r\nConnection: close\r\nAccept: application/json\r\n",
-        method, url, u.host, u.port, SH_VERSION);
+        "%s %s HTTP/1.1\r\nHost: %s%s\r\nUser-Agent: SaveHub/%s\r\nConnection: close\r\nAccept: application/json\r\n",
+        method, url, u.host, (u.tls && u.port == 443) || (!u.tls && u.port == 80) ? "" : "", SH_VERSION);
+    /* include non-default port in Host header */
+    if ((u.tls && u.port != 443) || (!u.tls && u.port != 80)) {
+        n = snprintf(hdr, sizeof hdr,
+            "%s %s HTTP/1.1\r\nHost: %s:%d\r\nUser-Agent: SaveHub/%s\r\nConnection: close\r\nAccept: application/json\r\n",
+            method, url, u.host, u.port, SH_VERSION);
+    }
     if (auth && g_cfg.token[0]) {
         n += snprintf(hdr + n, sizeof hdr - (size_t)n, "Authorization: Bearer %s\r\n", g_cfg.token);
     }
@@ -177,24 +284,23 @@ static int build_and_send(const char* method, const char* path, bool auth,
         n += snprintf(hdr + n, sizeof hdr - (size_t)n, "X-Archive-Sha256: %s\r\n", sha256_header);
     }
     n += snprintf(hdr + n, sizeof hdr - (size_t)n, "\r\n");
-    if (send_all(s, hdr, (size_t)n) != 0) { close(s); return -5; }
+    if (send_all(conn, hdr, (size_t)n) != 0) { conn_close(conn); return -5; }
     if (body && body_len > 0) {
-        if (send_all(s, body, body_len) != 0) { close(s); return -5; }
+        if (send_all(conn, body, body_len) != 0) { conn_close(conn); return -5; }
     } else if (body_file) {
         FILE* f = fopen(body_file, "rb");
-        if (!f) { close(s); return -6; }
+        if (!f) { conn_close(conn); return -6; }
         uint8_t buf[64 * 1024];
         size_t got;
         uint64_t sent = 0;
         if (g_upload_progress) g_upload_progress(0, content_len);
         while ((got = fread(buf, 1, sizeof buf, f)) > 0) {
-            if (send_all(s, buf, got) != 0) { fclose(f); close(s); return -5; }
+            if (send_all(conn, buf, got) != 0) { fclose(f); conn_close(conn); return -5; }
             sent += got;
             if (g_upload_progress) g_upload_progress(sent, content_len);
         }
         fclose(f);
     }
-    *sock_out = s;
     return 0;
 }
 
@@ -222,7 +328,9 @@ int http_request(const char* method, const char* path, bool auth,
 {
     if (resp_out) *resp_out = NULL;
     if (resp_len_out) *resp_len_out = 0;
-    int s = -1;
+    Conn conn;
+    memset(&conn, 0, sizeof conn);
+    conn.sock = -1; conn.ssl_fd = -1;
     size_t clen = body_len;
     if (body_file) {
         struct stat st_dummy;
@@ -234,19 +342,19 @@ int http_request(const char* method, const char* path, bool auth,
         fseek(f, 0, SEEK_SET);
         fclose(f);
     }
-    int rc = build_and_send(method, path, auth, content_type, clen, body, body_len, body_file, sha256_header, &s);
+    int rc = build_and_send(method, path, auth, content_type, clen, body, body_len, body_file, sha256_header, &conn);
     if (rc != 0) return rc;
     SockReader r;
     memset(&r, 0, sizeof r);
-    r.sock = s;
+    r.c = &conn;
     long long cl = -1;
     int status = read_headers(&r, &cl);
-    if (status < 0) { close(s); return -7; }
+    if (status < 0) { conn_close(&conn); return -7; }
     if (status_out) *status_out = status;
-    if (!resp_out) { close(s); return 0; }
+    if (!resp_out) { conn_close(&conn); return 0; }
     size_t cap = resp_cap ? resp_cap : (4 * 1024 * 1024);
     char* buf = (char*)malloc(cap + 1);
-    if (!buf) { close(s); return -8; }
+    if (!buf) { conn_close(&conn); return -8; }
     size_t total = 0;
     if (cl >= 0) {
         while (total < (size_t)cl && total < cap) {
@@ -266,7 +374,7 @@ int http_request(const char* method, const char* path, bool auth,
         }
     }
     buf[total] = 0;
-    close(s);
+    conn_close(&conn);
     *resp_out = buf;
     if (resp_len_out) *resp_len_out = total;
     return 0;
@@ -292,19 +400,21 @@ int http_put_bytes(const char* path, bool auth, const char* content_type,
 
 int http_download(const char* path, const char* dest_path, HttpProgressFn fn, int* status_out)
 {
-    int s = -1;
-    int rc = build_and_send("GET", path, true, NULL, 0, NULL, 0, NULL, NULL, &s);
+    Conn conn;
+    memset(&conn, 0, sizeof conn);
+    conn.sock = -1; conn.ssl_fd = -1;
+    int rc = build_and_send("GET", path, true, NULL, 0, NULL, 0, NULL, NULL, &conn);
     if (rc != 0) return rc;
     SockReader r;
     memset(&r, 0, sizeof r);
-    r.sock = s;
+    r.c = &conn;
     long long cl = -1;
     int status = read_headers(&r, &cl);
-    if (status < 0) { close(s); return -7; }
+    if (status < 0) { conn_close(&conn); return -7; }
     if (status_out) *status_out = status;
     if (status != 200) {
         /* drain small error body */
-        close(s);
+        conn_close(&conn);
         return 0;
     }
     char parent[512];
@@ -312,20 +422,20 @@ int http_download(const char* path, const char* dest_path, HttpProgressFn fn, in
     char* slash = strrchr(parent, '/');
     if (slash) { *slash = 0; if (parent[0]) sh_mkdir_p(parent); }
     FILE* f = fopen(dest_path, "wb");
-    if (!f) { close(s); return -8; }
+    if (!f) { conn_close(&conn); return -8; }
     uint64_t cur = 0;
     uint64_t total = cl >= 0 ? (uint64_t)cl : 0;
     for (;;) {
         if (!sr_fill(&r)) break;
         size_t avail = r.len - r.pos;
-        if (avail && fwrite(r.buf + r.pos, 1, avail, f) != avail) { fclose(f); close(s); return -9; }
+        if (avail && fwrite(r.buf + r.pos, 1, avail, f) != avail) { fclose(f); conn_close(&conn); return -9; }
         r.pos += avail;
         cur += avail;
         if (fn) fn(cur, total);
         if (cl >= 0 && cur >= (uint64_t)cl) break;
     }
     fclose(f);
-    close(s);
+    conn_close(&conn);
     if (cl >= 0 && cur != (uint64_t)cl) return -10;
     return 0;
 }
