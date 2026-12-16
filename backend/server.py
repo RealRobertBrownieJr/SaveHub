@@ -892,11 +892,18 @@ class Handler(BaseHTTPRequestHandler):
             if query:
                 like = f"%{query}%"
                 rows = app.db.query(
-                    "SELECT * FROM games WHERE name LIKE ? OR title_id LIKE ? ORDER BY name COLLATE NOCASE LIMIT ?",
+                    "SELECT * FROM games g WHERE (g.name LIKE ? OR g.title_id LIKE ?) AND EXISTS "
+                    "(SELECT 1 FROM saves s WHERE s.game_title_id=g.title_id AND s.status='approved') "
+                    "ORDER BY g.name COLLATE NOCASE LIMIT ?",
                     (like, like, limit),
                 )
             else:
-                rows = app.db.query("SELECT * FROM games ORDER BY name COLLATE NOCASE LIMIT ?", (limit,))
+                rows = app.db.query(
+                    "SELECT * FROM games g WHERE EXISTS "
+                    "(SELECT 1 FROM saves s WHERE s.game_title_id=g.title_id AND s.status='approved') "
+                    "ORDER BY g.name COLLATE NOCASE LIMIT ?",
+                    (limit,),
+                )
             return self.send_json(200, {"games": [app.game_json(g) for g in rows], "count": len(rows)})
 
         m = re.fullmatch(r"/api/v1/games/([0-9a-fA-F]{16})", path)
