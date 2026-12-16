@@ -29,7 +29,9 @@ All endpoints under `/api/v1`. JSON except archive download.
 ### Auth (optional for browsing)
 - `POST /auth/register` `{username, password, display_name?}` -> `{token, user}`
 - `POST /auth/login` `{username, password}` -> `{token, user}`
+- `POST /auth/device` `{device_key, display_name?}` -> `{token, user, created}`. Auto-provisions one account per device key (console uses a random key stored per Switch profile; no password/sign-in). Repeat calls return the same account.
 - `GET /users/me` (Bearer token)
+- `PATCH /users/me` (Bearer token) `{username?, display_name?}` -> updated user
 - `GET /users/{username}`
 
 ### Games

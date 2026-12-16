@@ -20,6 +20,10 @@ typedef struct {
     char token[160];
     char username[64];
     char display_name[64];
+    char profile_uid[40];    /* Switch profile this account belongs to */
+    char profile_name[64];   /* Switch profile nickname */
+    char profile_keys[1024]; /* "uidhex=devicekey|..." one key per Switch profile */
+    char device_key[80];
     int theme;       /* 0 dark, 1 light */
     char sort_mode[16];
 } ShConfig;

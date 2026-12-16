@@ -261,6 +261,38 @@ class SaveHubTests(unittest.TestCase):
         st, r = c.req("GET", "/feed?type=trending")
         self.assertEqual(st, 200)
 
+    def test_device_auth_and_rename(self):
+        c = Client(self.base)
+        key = "a" * 64
+        st, r = c.req("POST", "/auth/device", {"device_key": key, "display_name": "Tester"})
+        self.assertEqual(st, 201, r)
+        self.assertTrue(r["created"])
+        self.assertEqual(r["user"]["display_name"], "Tester")
+        self.assertTrue(r["user"]["username"].startswith("tester_") or r["user"]["username"].startswith("player_"))
+        c.token = r["token"]
+        first_username = r["user"]["username"]
+        # same key -> same account, no duplicate
+        c2 = Client(self.base)
+        st, r2 = c2.req("POST", "/auth/device", {"device_key": key, "display_name": "Tester"})
+        self.assertIn(st, (200, 201), r2)
+        self.assertFalse(r2["created"])
+        self.assertEqual(r2["user"]["id"], r["user"]["id"])
+        self.assertEqual(r2["user"]["username"], first_username)
+        # rename username in-app
+        st, r3 = c.req("PATCH", "/users/me", {"username": "tester_custom"})
+        self.assertEqual(st, 200, r3)
+        self.assertEqual(r3["username"], "tester_custom")
+        # another user cannot take the same username
+        other = self.new_user("taken1")
+        st, r4 = other.req("PATCH", "/users/me", {"username": "tester_custom"})
+        self.assertEqual(st, 409, r4)
+        # device key persisted account rename; auth still returns renamed account
+        st, r5 = c2.req("POST", "/auth/device", {"device_key": key, "display_name": "Tester"})
+        self.assertEqual(r5["user"]["username"], "tester_custom")
+        # invalid device key rejected
+        st, r6 = c.req("POST", "/auth/device", {"device_key": "short"})
+        self.assertEqual(st, 400, r6)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

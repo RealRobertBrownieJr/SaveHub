@@ -89,7 +89,7 @@ int gfx_init(void)
                         g_fonts_ok = false;
                         break;
                     }
-                    stbtt_PackSetOversampling(&pc, 1, 1);
+                    stbtt_PackSetOversampling(&pc, 2, 2);
                     if (!stbtt_PackFontRange(&pc, ttf, 0, fo->size, 32, 95, fo->ch)) g_fonts_ok = false;
                     stbtt_PackEnd(&pc);
                     float sc = stbtt_ScaleForPixelHeight(&info, fo->size);
@@ -246,6 +246,28 @@ int gfx_text_width(FontId font, const char* text)
     return w;
 }
 
+static inline float font_alpha_bilinear(const Font* fo, float fx, float fy)
+{
+    int x0 = (int)floorf(fx), y0 = (int)floorf(fy);
+    float tx = fx - (float)x0, ty = fy - (float)y0;
+    int x1 = x0 + 1, y1 = y0 + 1;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 < 0) x1 = 0;
+    if (y1 < 0) y1 = 0;
+    if (x0 >= fo->atlas_w) x0 = fo->atlas_w - 1;
+    if (x1 >= fo->atlas_w) x1 = fo->atlas_w - 1;
+    if (y0 >= fo->atlas_h) y0 = fo->atlas_h - 1;
+    if (y1 >= fo->atlas_h) y1 = fo->atlas_h - 1;
+    const uint8_t* bm = fo->bitmap;
+    int w = fo->atlas_w;
+    float a00 = bm[y0 * w + x0], a10 = bm[y0 * w + x1];
+    float a01 = bm[y1 * w + x0], a11 = bm[y1 * w + x1];
+    float top = a00 + (a10 - a00) * tx;
+    float bot = a01 + (a11 - a01) * tx;
+    return top + (bot - top) * ty;
+}
+
 void gfx_text(int x, int y, FontId font, const char* text, uint32_t color)
 {
     if (!g_fonts_ok || (int)font >= FONT_COUNT || !text) return;
@@ -260,7 +282,8 @@ void gfx_text(int x, int y, FontId font, const char* text, uint32_t color)
         float px = pen_x;
         stbtt_GetPackedQuad(fo->ch, fo->atlas_w, fo->atlas_h, c - 32, &px, &baseline, &q, 1);
         pen_x = px;
-        int x0 = (int)q.x0, y0 = (int)q.y0, x1 = (int)q.x1 + 1, y1 = (int)q.y1 + 1;
+        int x0 = (int)floorf(q.x0), y0 = (int)floorf(q.y0);
+        int x1 = (int)ceilf(q.x1), y1 = (int)ceilf(q.y1);
         if (x0 < g_clip_x || y0 < g_clip_y || x1 > g_clip_x + g_clip_w || y1 > g_clip_y + g_clip_h) {
             if (x0 >= g_clip_x + g_clip_w || y0 >= g_clip_y + g_clip_h || x1 <= g_clip_x || y1 <= g_clip_y) continue;
         }
@@ -270,21 +293,23 @@ void gfx_text(int x, int y, FontId font, const char* text, uint32_t color)
         if (y1 > SCREEN_H) y1 = SCREEN_H;
         float qw = q.x1 - q.x0, qh = q.y1 - q.y0;
         if (qw <= 0 || qh <= 0) continue;
+        float sspan = (q.s1 - q.s0) * fo->atlas_w;
+        float tspan = (q.t1 - q.t0) * fo->atlas_h;
+        float sbase = q.s0 * fo->atlas_w - 0.5f;
+        float tbase = q.t0 * fo->atlas_h - 0.5f;
+        uint32_t rgb = (color & 0x00FFFFFFu) | 0xFF000000u;
         for (int yy = y0; yy < y1; yy++) {
             if (yy < g_clip_y || yy >= g_clip_y + g_clip_h) continue;
             float v = (yy + 0.5f - q.y0) / qh;
-            int ty = (int)(q.t0 + v * (q.t1 - q.t0));
-            if (ty < 0) ty = 0;
-            if (ty >= fo->atlas_h) ty = fo->atlas_h - 1;
+            float fy = tbase + v * tspan;
             uint32_t* row = (uint32_t*)(g_fb_bytes + (size_t)yy * (SCREEN_W * 4));
             for (int xx = x0; xx < x1; xx++) {
                 if (xx < g_clip_x || xx >= g_clip_x + g_clip_w) continue;
                 float u = (xx + 0.5f - q.x0) / qw;
-                int tx = (int)(q.s0 + u * (q.s1 - q.s0));
-                if (tx < 0) tx = 0;
-                if (tx >= fo->atlas_w) tx = fo->atlas_w - 1;
-                uint32_t a = (fo->bitmap[ty * fo->atlas_w + tx] * base_a) / 255;
-                if (a) row[xx] = blend(row[xx], (color & 0x00FFFFFFu) | 0xFF000000u, a);
+                float fx = sbase + u * sspan;
+                float av = font_alpha_bilinear(fo, fx, fy);
+                uint32_t a = ((uint32_t)(av + 0.5f) * base_a) / 255;
+                if (a) row[xx] = blend(row[xx], rgb, a);
             }
         }
     }

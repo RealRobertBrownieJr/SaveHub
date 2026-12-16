@@ -467,14 +467,14 @@ static void draw_sidebar(void)
         }
         gfx_rrect(26, y + 10, 24, 24, 7, sel ? t->accent : t->card_hi);
         gfx_text(32, y + 12, FONT_SMALL, glyphs[i], sel ? RGBA(255, 255, 255, 255) : t->muted);
-        gfx_text(60, y + 10, FONT_BODY, labels[i], sel ? t->text : t->muted);
+        gfx_text_ellipsis(60, y + 10, 184, FONT_BODY, labels[i], sel ? t->text : t->muted);
     }
     /* footer connection status */
     int fy = SCREEN_H - 78;
     gfx_rrect(16, fy, 224, 60, 12, t->card);
     bool logged = g_cfg.token[0] != 0;
     gfx_fill(28, fy + 16, 8, 8, logged ? t->success : t->muted);
-    gfx_text(44, fy + 10, FONT_SMALL, logged ? g_cfg.username : "Not signed in", t->text);
+    gfx_text(44, fy + 10, FONT_SMALL, logged ? g_cfg.username : "Not connected", t->text);
     char srv[80];
     sh_strcpy(srv, sizeof srv, g_cfg.server);
     gfx_text_ellipsis(28, fy + 32, 200, FONT_SMALL, srv, t->muted);
@@ -590,7 +590,7 @@ static void render_home(void)
     static const char* titles[] = {"Installed Games", "Browse Games", "Trending Saves", "Recently Uploaded",
                                    "Local Backups", "Downloads", "Profile", "Settings"};
     static const char* descs[] = {"Your console library", "Community catalogue", "Popular right now", "Fresh from the community",
-                                  "Backup & restore", "Downloaded archives", "Account & sign in", "Server & appearance"};
+                                  "Backup & restore", "Downloaded archives", "Switch profile & username", "Server & appearance"};
     for (int i = 0; i < 8; i++) {
         int col = i % 4, row = i / 4;
         int x = 288 + col * 244, y = 320 + row * 150;
@@ -600,9 +600,11 @@ static void render_home(void)
             gfx_rrect(x, y, 228, 134, 18, t->accent);
             gfx_rrect(x + 3, y + 3, 222, 128, 15, sel ? t->card_hi : t->card);
         }
-        gfx_rrect(x + 18, y + 18, 40, 40, 12, sel ? t->accent : t->card_hi);
-        gfx_text(x + 95, y + 24, FONT_HEAD, titles[i], sel ? t->text : t->text);
-        gfx_text_ellipsis(x + 18, y + 78, 192, FONT_SMALL, descs[i], t->muted);
+        gfx_rrect(x + 18, y + 16, 38, 38, 11, sel ? t->accent : t->card_hi);
+        char gch[2] = { titles[i][0], 0 };
+        gfx_text(x + 30, y + 22, FONT_BODY, gch, sel ? RGBA(255, 255, 255, 255) : t->muted);
+        gfx_text_ellipsis(x + 18, y + 66, 192, FONT_BODY, titles[i], t->text);
+        gfx_text_ellipsis(x + 18, y + 96, 192, FONT_SMALL, descs[i], t->muted);
     }
 }
 
@@ -879,30 +881,174 @@ static void render_downloads(void)
     }
 }
 
+static bool profile_key_get(const char* uid, char* out, size_t cap)
+{
+    const char* p = g_cfg.profile_keys;
+    size_t ul = strlen(uid);
+    while (p && *p) {
+        const char* end = strchr(p, '|');
+        if (!end) end = p + strlen(p);
+        const char* eq = memchr(p, '=', (size_t)(end - p));
+        if (eq && (size_t)(eq - p) == ul && !strncmp(p, uid, ul)) {
+            size_t kl = (size_t)(end - (eq + 1));
+            if (kl >= cap) kl = cap - 1;
+            memcpy(out, eq + 1, kl);
+            out[kl] = 0;
+            return out[0] != 0;
+        }
+        p = *end ? end + 1 : end;
+    }
+    return false;
+}
+
+static void profile_key_put(const char* uid, const char* key)
+{
+    char buf[1024];
+    size_t o = 0;
+    const char* p = g_cfg.profile_keys;
+    size_t ul = strlen(uid);
+    buf[0] = 0;
+    while (p && *p) {
+        const char* end = strchr(p, '|');
+        if (!end) end = p + strlen(p);
+        const char* eq = memchr(p, '=', (size_t)(end - p));
+        bool same = eq && (size_t)(eq - p) == ul && !strncmp(p, uid, ul);
+        size_t len = (size_t)(end - p);
+        if (!same && o + len + 2 < sizeof buf) {
+            memcpy(buf + o, p, len);
+            o += len;
+            buf[o++] = '|';
+        }
+        p = *end ? end + 1 : end;
+    }
+    if (o + ul + strlen(key) + 3 < sizeof buf) {
+        memcpy(buf + o, uid, ul); o += ul;
+        buf[o++] = '=';
+        size_t kl = strlen(key);
+        memcpy(buf + o, key, kl); o += kl;
+        buf[o++] = '|';
+    }
+    buf[o] = 0;
+    sh_strcpy(g_cfg.profile_keys, sizeof g_cfg.profile_keys, buf);
+}
+
+static void profile_gen_key(char* out, size_t cap)
+{
+    uint8_t b[32];
+    randomGet(b, sizeof b);
+    static const char* hx = "0123456789abcdef";
+    size_t o = 0;
+    for (size_t i = 0; i < sizeof b && o + 2 < cap; i++) {
+        out[o++] = hx[b[i] >> 4];
+        out[o++] = hx[b[i] & 15];
+    }
+    out[o] = 0;
+}
+
+static void active_profile_info(char* uid_hex, size_t cap, char* nick, size_t ncap)
+{
+    uid_hex[0] = 0;
+    sh_strcpy(nick, ncap, "Player");
+    if (g.profile_count <= 0) return;
+    int idx = -1;
+    AccountUid last;
+    memset(&last, 0, sizeof last);
+    if (R_SUCCEEDED(accountGetLastOpenedUser(&last))) {
+        for (int i = 0; i < g.profile_count; i++) {
+            if (memcmp(&g.profiles[i].uid, &last, sizeof last) == 0) { idx = i; break; }
+        }
+    }
+    if (idx < 0) idx = 0;
+    savefs_uid_hex(&g.profiles[idx].uid, uid_hex, cap);
+    sh_strcpy(nick, ncap, g.profiles[idx].nickname);
+}
+
+/* Device-key account per Switch profile. Creates one automatically on first use. */
+static int profile_ensure(bool show_busy)
+{
+    if (g.profile_count <= 0) return -1;
+    char uid[40], nick[64];
+    active_profile_info(uid, sizeof uid, nick, sizeof nick);
+    if (!uid[0]) return -1;
+    if (strcmp(g_cfg.profile_uid, uid) != 0) {
+        /* switched Switch profile: cached account belongs to the previous profile */
+        sh_strcpy(g_cfg.profile_uid, sizeof g_cfg.profile_uid, uid);
+        sh_strcpy(g_cfg.profile_name, sizeof g_cfg.profile_name, nick);
+        g_cfg.token[0] = g_cfg.username[0] = g_cfg.display_name[0] = 0;
+    } else {
+        sh_strcpy(g_cfg.profile_name, sizeof g_cfg.profile_name, nick);
+    }
+    char key[80];
+    if (!profile_key_get(uid, key, sizeof key)) {
+        profile_gen_key(key, sizeof key);
+        profile_key_put(uid, key);
+    }
+    sh_strcpy(g_cfg.device_key, sizeof g_cfg.device_key, key);
+    cfg_save();
+    if (show_busy) busy_draw("Connecting SaveHub profile...", 0, 0);
+    ApiAuthResult r;
+    int rc = api_device_auth(key, nick, &r);
+    if (show_busy) busy_done();
+    if (rc == 0) {
+        sh_strcpy(g_cfg.token, sizeof g_cfg.token, r.token);
+        sh_strcpy(g_cfg.username, sizeof g_cfg.username, r.username);
+        sh_strcpy(g_cfg.display_name, sizeof g_cfg.display_name, r.display_name);
+        cfg_save();
+        return 0;
+    }
+    return -1;
+}
+
+static void profile_edit_username(void)
+{
+    if (!g_cfg.token[0]) {
+        toast("SaveHub account not connected. Check the server URL in Settings.");
+        return;
+    }
+    char user[64] = "";
+    sh_strcpy(user, sizeof user, g_cfg.username);
+    if (!prompt_text("SaveHub username", "3-32 chars: letters digits _ . -", g_cfg.username, user, sizeof user, false, 32)) return;
+    sh_trim(user);
+    if (!user[0] || strcmp(user, g_cfg.username) == 0) return;
+    busy_draw("Updating username...", 0, 0);
+    ApiAuthResult r;
+    int rc = api_update_me(user, NULL, &r);
+    busy_done();
+    if (rc == 0) {
+        sh_strcpy(g_cfg.username, sizeof g_cfg.username, r.username[0] ? r.username : user);
+        cfg_save();
+        toast("Username updated.");
+    } else {
+        toast(r.error[0] ? r.error : "Could not update username.");
+    }
+}
+
 static void render_profile(void)
 {
     const Theme* t = &g.th;
-    draw_header("Profile", "Your SaveHub community account");
+    draw_header("Profile", "Your Switch profile and SaveHub identity");
     int y = 150;
-    gfx_rrect(288, y, 952, 220, 20, t->card);
+    gfx_rrect(288, y, 952, 240, 20, t->card);
+    const char* nick = g_cfg.profile_name[0] ? g_cfg.profile_name : "Switch player";
+    gfx_rrect(318, y + 30, 96, 96, 28, t->accent);
+    char init[2] = { nick[0] ? (char)toupper((unsigned char)nick[0]) : 'P', 0 };
+    gfx_text(348, y + 44, FONT_HERO, init, RGBA(255, 255, 255, 255));
+    gfx_text_ellipsis(440, y + 30, 760, FONT_HEAD, nick, t->text);
+    gfx_text(440, y + 70, FONT_SMALL, "Switch profile  -  linked automatically, no sign-in needed", t->muted);
     if (g_cfg.token[0]) {
-        gfx_rrect(318, y + 30, 96, 96, 28, t->accent);
-        char init[2] = { g_cfg.username[0] ? (char)toupper((unsigned char)g_cfg.username[0]) : 'U', 0 };
-        gfx_text(346, y + 44, FONT_HERO, init, RGBA(255, 255, 255, 255));
-        gfx_text(440, y + 34, FONT_HEAD, g_cfg.display_name[0] ? g_cfg.display_name : g_cfg.username, t->text);
         char line[128];
         snprintf(line, sizeof line, "@%s", g_cfg.username);
-        gfx_text(440, y + 76, FONT_BODY, line, t->accent2);
-        gfx_text(440, y + 112, FONT_SMALL, "Signed in. Uploads are attributed to this account.", t->muted);
-        draw_pill(318, y + 160, "X  Sign out", t->card_hi, t->danger);
-        gfx_text(300, y + 246, FONT_SMALL, "Server: ", t->muted);
-        gfx_text(300 + 90, y + 246, FONT_SMALL, g_cfg.server, t->muted);
+        gfx_text_ellipsis(440, y + 104, 760, FONT_BODY, line, t->accent2);
+        draw_pill(318, y + 160, "A  Edit username", t->accent, RGBA(255, 255, 255, 255));
+        gfx_text(560, y + 168, FONT_SMALL, "Your SaveHub username appears on uploads and ratings.", t->muted);
     } else {
-        gfx_text(318, y + 30, FONT_HEAD, "Not signed in", t->text);
-        gfx_text(318, y + 76, FONT_BODY, "Sign in or create an account to upload, rate and report saves.", t->muted);
-        draw_pill(318, y + 140, "A  Sign in", t->accent, RGBA(255, 255, 255, 255));
-        draw_pill(470, y + 140, "Y  Create account", t->card_hi, t->accent2);
+        gfx_text(440, y + 104, FONT_BODY, "Not connected", t->warn);
+        gfx_text(318, y + 152, FONT_SMALL, "Cannot reach the SaveHub server. Check Settings -> Server URL.", t->muted);
+        draw_pill(318, y + 184, "Y  Retry connection", t->card_hi, t->accent2);
     }
+    gfx_rrect(288, y + 260, 952, 84, 18, t->card);
+    gfx_text(318, y + 278, FONT_SMALL, "Server", t->muted);
+    gfx_text_ellipsis(318, y + 304, 880, FONT_SMALL, g_cfg.server, t->text);
 }
 
 static void render_settings(void)
@@ -981,7 +1127,7 @@ static void render_upload(void)
             snprintf(line, sizeof line, "Uploading as @%s. Personal console identifiers are not included.", g_cfg.username);
             gfx_text(x, y, FONT_SMALL, line, t->success);
         } else {
-            gfx_text(x, y, FONT_SMALL, "You must be signed in to upload. Go to Profile first.", t->danger);
+            gfx_text(x, y, FONT_SMALL, "SaveHub account not connected. Check the server URL in Settings.", t->danger);
         }
         draw_pill(288, 630, "A  Upload now", t->accent, RGBA(255, 255, 255, 255));
         draw_pill(500, 630, "B  Cancel", t->card_hi, t->text);
@@ -1291,7 +1437,7 @@ static void upload_prepare_archive(void)
 
 static void upload_commit(void)
 {
-    if (!g_cfg.token[0]) { toast("Sign in from Profile before uploading."); return; }
+        if (!g_cfg.token[0]) { toast("SaveHub account not connected. Check Settings."); return; }
     char et[200], ed[1000], eg[200], tags_json[320];
     sh_json_escape(g.up_title, et, sizeof et);
     sh_json_escape(g.up_desc, ed, sizeof ed);
@@ -1429,28 +1575,6 @@ static void ask_confirm(const char* msg, int action)
     g.confirm_active = true;
 }
 
-static void profile_signin(bool create)
-{
-    char user[64] = "", pass[128] = "";
-    if (!prompt_text(create ? "Create account: username" : "Sign in: username", "3-32 chars: letters digits _ . -", g_cfg.username, user, sizeof user, false, 32)) return;
-    sh_trim(user);
-    if (!user[0]) return;
-    if (!prompt_text(create ? "Create account: password" : "Sign in: password", "At least 8 characters", "", pass, sizeof pass, true, 128)) return;
-    busy_draw(create ? "Creating account..." : "Signing in...", 0, 0);
-    ApiAuthResult r;
-    int rc = create ? api_register(user, pass, &r) : api_login(user, pass, &r);
-    busy_done();
-    if (rc == 0) {
-        sh_strcpy(g_cfg.token, sizeof g_cfg.token, r.token);
-        sh_strcpy(g_cfg.username, sizeof g_cfg.username, r.username[0] ? r.username : user);
-        sh_strcpy(g_cfg.display_name, sizeof g_cfg.display_name, r.display_name[0] ? r.display_name : g_cfg.username);
-        cfg_save();
-        toast(create ? "Account created and signed in." : "Signed in.");
-    } else {
-        toast(r.error[0] ? r.error : "Authentication failed.");
-    }
-}
-
 static bool handle_content_input(u64 down)
 {
     switch (g.screen) {
@@ -1535,7 +1659,7 @@ static bool handle_content_input(u64 down)
                     start_restore_common(0, s->game_title_id, s->game_name, s->title, s->uploader, s->sha256, s->id, "");
                 }
                 if (down & HidNpadButton_X) {
-                    if (!g_cfg.token[0]) { toast("Sign in from Profile to rate saves."); return true; }
+                    if (!g_cfg.token[0]) { toast("SaveHub account not connected. Check Settings."); return true; }
                     char val[8] = "5";
                     if (prompt_text("Rate this save (1-5)", "Enter a number from 1 to 5", val, val, sizeof val, false, 1)) {
                         int r = atoi(val);
@@ -1550,7 +1674,7 @@ static bool handle_content_input(u64 down)
                     }
                 }
                 if (down & HidNpadButton_Y) {
-                    if (!g_cfg.token[0]) { toast("Sign in from Profile to report saves."); return true; }
+                    if (!g_cfg.token[0]) { toast("SaveHub account not connected. Check Settings."); return true; }
                     char reason[64] = "";
                     if (prompt_text("Report save", "Reason (e.g. malicious, wrong game, spam)", "malicious", reason, sizeof reason, false, 60)) {
                         char err[128] = "";
@@ -1627,9 +1751,13 @@ static bool handle_content_input(u64 down)
             }
             return true;
         case SC_PROFILE:
-            if (down & HidNpadButton_A) { if (!g_cfg.token[0]) profile_signin(false); }
-            if (down & HidNpadButton_Y) { if (!g_cfg.token[0]) profile_signin(true); }
-            if (down & HidNpadButton_X) { if (g_cfg.token[0]) ask_confirm("Sign out of SaveHub on this console?", 3); }
+            if (down & HidNpadButton_A) profile_edit_username();
+            if (down & HidNpadButton_Y) {
+                busy_draw("Connecting SaveHub profile...", 0, 0);
+                int rc = profile_ensure(false);
+                busy_done();
+                toast(rc == 0 ? "SaveHub profile connected." : "Cannot reach SaveHub server.");
+            }
             return true;
         case SC_SETTINGS:
             if (down & HidNpadButton_A) {
@@ -1702,6 +1830,9 @@ int ui_init(void)
     theme_set(g_cfg.theme);
     load_installed();
     load_backups();
+    if (g.profile_count > 0) {
+        profile_ensure(false);
+    }
     return 0;
 }
 

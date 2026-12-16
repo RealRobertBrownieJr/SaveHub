@@ -34,6 +34,10 @@ void cfg_load(void)
     sh_json_get_str(buf, "token", g_cfg.token, sizeof g_cfg.token);
     sh_json_get_str(buf, "username", g_cfg.username, sizeof g_cfg.username);
     sh_json_get_str(buf, "display_name", g_cfg.display_name, sizeof g_cfg.display_name);
+    sh_json_get_str(buf, "profile_uid", g_cfg.profile_uid, sizeof g_cfg.profile_uid);
+    sh_json_get_str(buf, "profile_name", g_cfg.profile_name, sizeof g_cfg.profile_name);
+    sh_json_get_str(buf, "profile_keys", g_cfg.profile_keys, sizeof g_cfg.profile_keys);
+    sh_json_get_str(buf, "device_key", g_cfg.device_key, sizeof g_cfg.device_key);
     sh_json_get_str(buf, "sort_mode", g_cfg.sort_mode, sizeof g_cfg.sort_mode);
     double d;
     if (sh_json_get_num(buf, "theme", &d)) g_cfg.theme = (int)d;
@@ -44,14 +48,20 @@ int cfg_save(void)
     sh_mkdir_p(SH_ROOT);
     FILE* f = fopen(SH_CONFIG, "wb");
     if (!f) return -1;
-    char es[512], et[256], eu[128], ed[128];
+    char es[512], et[256], eu[128], ed[128], epu[64], epn[128], epk[1100], edk[128];
     sh_json_escape(g_cfg.server, es, sizeof es);
     sh_json_escape(g_cfg.token, et, sizeof et);
     sh_json_escape(g_cfg.username, eu, sizeof eu);
     sh_json_escape(g_cfg.display_name, ed, sizeof ed);
+    sh_json_escape(g_cfg.profile_uid, epu, sizeof epu);
+    sh_json_escape(g_cfg.profile_name, epn, sizeof epn);
+    sh_json_escape(g_cfg.profile_keys, epk, sizeof epk);
+    sh_json_escape(g_cfg.device_key, edk, sizeof edk);
     fprintf(f, "{\n  \"server\": \"%s\",\n  \"token\": \"%s\",\n  \"username\": \"%s\",\n"
-               "  \"display_name\": \"%s\",\n  \"theme\": %d,\n  \"sort_mode\": \"%s\"\n}\n",
-            es, et, eu, ed, g_cfg.theme, g_cfg.sort_mode);
+               "  \"display_name\": \"%s\",\n  \"profile_uid\": \"%s\",\n  \"profile_name\": \"%s\",\n"
+               "  \"profile_keys\": \"%s\",\n  \"device_key\": \"%s\",\n"
+               "  \"theme\": %d,\n  \"sort_mode\": \"%s\"\n}\n",
+            es, et, eu, ed, epu, epn, epk, edk, g_cfg.theme, g_cfg.sort_mode);
     fclose(f);
     return 0;
 }

@@ -9,3 +9,7 @@
 - Deployed to `sdmc:/switch/savehub.nro`, config `sdmc:/switch/SaveHub/config.json` -> `http://127.0.0.1:8787`.
 - Dev backend running on PC 127.0.0.1:8787; seeded user `savehub`/`demo1234` + demo save for Super Mario Odyssey (0100000000010000).
 - Hardware observations (user screenshots): UI renders with no text. Diagnosis: romfs was not embedded in NRO (Makefile fix: `--romfsdir`); font atlas also enlarged 512 -> 1024 pending verification. First relabel: after romfs fix still no text -> rebuilt with 1024 atlas, deployed, awaiting relaunch test. Font packing verified offline with host gcc (all sizes pack OK at 1024).
+- Text now renders after fixing stb_truetype normalized-UV sampler (multiplied by atlas size). User feedback: text slightly rough, home cards clipped; profile asked for manual sign-in; installed titles = 0.
+- Installed titles fix: `nsInitialize()`/`nsExit()` added in main.c (nsListApplicationRecord requires ns service; proven by ns2mcp core.c).
+- Text quality: 2x2 oversampling + bilinear alpha sampling; home cards/sidebar use ellipsis and redesigned card layout.
+- Device identity: backend `POST /auth/device` + `PATCH /users/me`, `devices` table; tests 12/12. Console auto-provisions per Switch profile with a random 64-hex key stored in `profile_keys` config; display name = Switch nickname; Profile screen edits SaveHub username only.

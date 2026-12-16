@@ -51,6 +51,12 @@ CREATE TABLE IF NOT EXISTS tokens (
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS devices (
+    device_key_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS games (
     title_id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -659,6 +665,55 @@ class Handler(BaseHTTPRequestHandler):
             user = app.db.one("SELECT * FROM users WHERE id=?", (uid,))
             return self.send_json(201, {"token": token, "user": app.user_json(user)})
 
+        if method == "POST" and path == "/api/v1/auth/device":
+            if not self.rate("device_auth", 30 / 60.0, 30):
+                return
+            try:
+                body = self.read_json()
+            except ValueError as e:
+                return self.error(400, str(e), "bad_request")
+            device_key = str(body.get("device_key", "")).strip()
+            if len(device_key) < 16 or len(device_key) > 128:
+                return self.error(400, "device_key must be 16-128 characters", "invalid_device_key")
+            display = str(body.get("display_name", "")).strip()[:64]
+            key_hash = hash_token(device_key)
+            dev = app.db.one("SELECT * FROM devices WHERE device_key_hash=?", (key_hash,))
+            created = False
+            if dev:
+                user = app.db.one("SELECT * FROM users WHERE id=?", (dev["user_id"],))
+                app.db.run("UPDATE devices SET last_seen_at=? WHERE device_key_hash=?", (now(), key_hash))
+                if display and user and display != user["display_name"]:
+                    app.db.run("UPDATE users SET display_name=? WHERE id=?", (display, user["id"]))
+                    user = app.db.one("SELECT * FROM users WHERE id=?", (user["id"],))
+            else:
+                base = re.sub(r"[^A-Za-z0-9]", "", display).lower()[:16] or "player"
+                if len(base) < 3:
+                    base = "player"
+                username = None
+                for _ in range(20):
+                    cand = f"{base}_{secrets.token_hex(3)}"
+                    if not app.db.one("SELECT id FROM users WHERE username=?", (cand,)):
+                        username = cand
+                        break
+                if not username:
+                    return self.error(500, "could not allocate username", "server_error")
+                salt = secrets.token_hex(16)
+                # device accounts have no user-chosen password; store an unguessable random one
+                pw = secrets.token_hex(24)
+                cur = app.db.run(
+                    "INSERT INTO users(username,display_name,password_hash,salt,created_at) VALUES(?,?,?,?,?)",
+                    (username, display or username, hash_password(pw, salt), salt, now()),
+                )
+                uid = cur.lastrowid
+                app.db.run(
+                    "INSERT INTO devices(device_key_hash,user_id,created_at,last_seen_at) VALUES(?,?,?,?)",
+                    (key_hash, uid, now(), now()),
+                )
+                user = app.db.one("SELECT * FROM users WHERE id=?", (uid,))
+                created = True
+            token = app.issue_token(user["id"])
+            return self.send_json(201 if created else 200, {"token": token, "user": app.user_json(user), "created": created})
+
         if method == "POST" and path == "/api/v1/auth/login":
             if not self.rate("login", 30 / 60.0, 20):
                 return
@@ -694,6 +749,37 @@ class Handler(BaseHTTPRequestHandler):
             d["saves"] = [app.save_json(s) for s in saves]
             d["rating_count"] = app.db.one("SELECT COUNT(*) AS c FROM ratings WHERE user_id=?", (user["id"],))["c"]
             return self.send_json(200, d)
+
+        if method == "PATCH" and path == "/api/v1/users/me":
+            user = self.require_auth()
+            if not user:
+                return
+            try:
+                body = self.read_json()
+            except ValueError as e:
+                return self.error(400, str(e), "bad_request")
+            new_username = user["username"]
+            new_display = user["display_name"]
+            if "username" in body:
+                cand = str(body.get("username", "")).strip()
+                if not USERNAME_RE.match(cand):
+                    return self.error(400, "username must be 3-32 chars: letters, digits, _ . -", "invalid_username")
+                clash = app.db.one("SELECT id FROM users WHERE username=? AND id<>?", (cand, user["id"]))
+                if clash:
+                    return self.error(409, "username already taken", "username_taken")
+                new_username = cand
+            if "display_name" in body:
+                cand = str(body.get("display_name", "")).strip()[:64]
+                if cand:
+                    new_display = cand
+            if new_username != user["username"]:
+                with app.db.lock:
+                    app.db.run("UPDATE users SET username=?, display_name=? WHERE id=?", (new_username, new_display, user["id"]))
+                    app.db.run("UPDATE saves SET uploader_name=? WHERE owner_id=?", (new_username, user["id"]))
+            elif new_display != user["display_name"]:
+                app.db.run("UPDATE users SET display_name=? WHERE id=?", (new_display, user["id"]))
+            u = app.db.one("SELECT * FROM users WHERE id=?", (user["id"],))
+            return self.send_json(200, app.user_json(u))
 
         m = re.fullmatch(r"/api/v1/users/([A-Za-z0-9_.-]{3,32})", path)
         if method == "GET" and m:
@@ -1125,6 +1211,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.dispatch("POST")
+
+    def do_PATCH(self):
+        self.dispatch("PATCH")
 
     def do_PUT(self):
         self.dispatch("PUT")

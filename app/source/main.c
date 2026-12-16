@@ -16,6 +16,7 @@ int main(int argc, char** argv)
     }
     if (R_FAILED(nifmInitialize(NifmServiceType_User))) { /* network may still work */ }
     if (R_FAILED(socketInitializeDefault())) { /* offline mode still works for local backups */ }
+    bool has_ns = R_SUCCEEDED(nsInitialize());
     if (R_FAILED(accountInitialize(AccountServiceType_Application))) { /* profile list empty */ }
 
     cfg_load();
@@ -39,6 +40,7 @@ int main(int argc, char** argv)
     gfx_exit();
 
     accountExit();
+    if (has_ns) nsExit();
     socketExit();
     nifmExit();
     romfsExit();

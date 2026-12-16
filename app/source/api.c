@@ -284,6 +284,57 @@ int api_register(const char* username, const char* password, ApiAuthResult* out)
     return auth_call("/api/v1/auth/register", username, password, out);
 }
 
+int api_device_auth(const char* device_key, const char* display_name, ApiAuthResult* out)
+{
+    if (!out) return -1;
+    memset(out, 0, sizeof *out);
+    char ek[200], ed[200], body[600];
+    sh_json_escape(device_key, ek, sizeof ek);
+    sh_json_escape(display_name ? display_name : "", ed, sizeof ed);
+    snprintf(body, sizeof body, "{\"device_key\":\"%s\",\"display_name\":\"%s\"}", ek, ed);
+    char* resp = NULL;
+    int status = 0;
+    int rc = http_post_json("/api/v1/auth/device", false, body, &resp, &status);
+    if (rc != 0) { set_err(out->error, sizeof out->error, "network error: cannot reach server"); free(resp); return -1; }
+    if (status != 200 && status != 201) {
+        if (!get_err(resp, out->error, sizeof out->error)) set_err(out->error, sizeof out->error, "device sign-in failed");
+        free(resp);
+        return -1;
+    }
+    sh_json_get_str(resp, "token", out->token, sizeof out->token);
+    sh_json_get_str(resp, "username", out->username, sizeof out->username);
+    sh_json_get_str(resp, "display_name", out->display_name, sizeof out->display_name);
+    free(resp);
+    return out->token[0] ? 0 : -1;
+}
+
+int api_update_me(const char* username, const char* display_name, ApiAuthResult* out)
+{
+    if (!out) return -1;
+    memset(out, 0, sizeof *out);
+    char eu[200], ed[200], body[600];
+    sh_json_escape(username ? username : "", eu, sizeof eu);
+    sh_json_escape(display_name ? display_name : "", ed, sizeof ed);
+    if (display_name && display_name[0])
+        snprintf(body, sizeof body, "{\"username\":\"%s\",\"display_name\":\"%s\"}", eu, ed);
+    else
+        snprintf(body, sizeof body, "{\"username\":\"%s\"}", eu);
+    char* resp = NULL;
+    int status = 0;
+    int rc = http_request("PATCH", "/api/v1/users/me", true, "application/json",
+                          (const uint8_t*)body, strlen(body), NULL, NULL, &status, &resp, NULL, 0);
+    if (rc != 0) { set_err(out->error, sizeof out->error, "network error: cannot reach server"); free(resp); return -1; }
+    if (status != 200) {
+        if (!get_err(resp, out->error, sizeof out->error)) set_err(out->error, sizeof out->error, "could not update profile");
+        free(resp);
+        return -1;
+    }
+    sh_json_get_str(resp, "username", out->username, sizeof out->username);
+    sh_json_get_str(resp, "display_name", out->display_name, sizeof out->display_name);
+    free(resp);
+    return 0;
+}
+
 int api_upload_save(const char* zip_path, const char* meta_json, const char* sha_hex,
                     int* out_save_id, char* err, size_t err_cap)
 {
