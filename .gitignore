@@ -18,6 +18,7 @@ backend/server.err
 
 # reference clones / local tools
 reference/
+tools/*.exe
 seed.py
 
 # python
