@@ -65,6 +65,7 @@ int api_upload_save(const char* zip_path, const char* meta_json, const char* sha
                     int* out_save_id, char* err, size_t err_cap);
 int api_rate(int save_id, int rating, char* err, size_t err_cap);
 int api_report(int save_id, const char* reason, const char* details, char* err, size_t err_cap);
+int api_delete_save(int save_id, char* err, size_t err_cap);
 int api_put_icon(const char* title_id, const uint8_t* jpeg, size_t len);
 int api_download_save(int save_id, const char* dest_path, void (*progress)(uint64_t, uint64_t));
 

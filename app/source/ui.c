@@ -106,7 +106,7 @@ typedef struct {
     /* confirm modal */
     bool confirm_active;
     char confirm_msg[300];
-    int confirm_action; /* 1 delete backup, 2 delete download, 3 logout */
+    int confirm_action; /* 1 delete backup, 2 delete download, 3 logout, 4 delete community save */
 
     /* upload flow */
     int up_step; /* 0 profile, 1 working, 2 form, 4 done */
@@ -756,7 +756,8 @@ static void render_feed(bool trending)
 {
     const Theme* t = &g.th;
     draw_header(trending ? "Trending Saves" : "Recently Uploaded",
-                "A: view details and restore  -  saves from every game in the community");
+                trending ? "A: view details and restore  -  saves from every game in the community"
+                         : "A: view details and restore  -  X: delete your own upload");
     int y0 = 136, row_h = 96, visible = 5;
     if (g.save_count == 0) {
         gfx_text(300, 200, FONT_BODY, "No saves in the feed yet.", t->muted);
@@ -1787,6 +1788,22 @@ static void do_delete_download(void)
     load_downloads();
 }
 
+static void do_delete_community(void)
+{
+    if (g.save_sel >= g.save_count) return;
+    int save_id = g.saves[g.save_sel].id;
+    char err[128] = "";
+    if (api_delete_save(save_id, err, sizeof err) == 0) {
+        toast("Your upload was deleted.");
+        g.save_count = api_fetch_feed("recent", g.saves, API_MAX_SAVES);
+        if (g.save_count < 0) g.save_count = 0;
+        if (g.save_sel >= g.save_count) g.save_sel = g.save_count > 0 ? g.save_count - 1 : 0;
+        g.save_scroll = 0;
+    } else {
+        toast(err[0] ? err : "Delete failed.");
+    }
+}
+
 static void do_logout(void)
 {
     g_cfg.token[0] = g_cfg.username[0] = g_cfg.display_name[0] = 0;
@@ -1848,6 +1865,17 @@ static bool handle_content_input(u64 down)
                 if (down & HidNpadButton_Down) g.save_sel = (g.save_sel + 1) % g.save_count;
                 if (down & HidNpadButton_A) {
                     push_screen(SC_SAVE);
+                }
+                if (g.screen == SC_RECENT && (down & HidNpadButton_X) && g.save_sel < g.save_count) {
+                    const ApiSave* s = &g.saves[g.save_sel];
+                    if (!g_cfg.token[0]) { toast("SaveHub account not connected. Check Settings."); return true; }
+                    if (!g_cfg.username[0] || strcmp(s->uploader, g_cfg.username) != 0) {
+                        toast("You can only delete saves you uploaded.");
+                        return true;
+                    }
+                    char msg[300];
+                    snprintf(msg, sizeof msg, "Delete your upload \"%s\"? This cannot be undone.", s->title);
+                    ask_confirm(msg, 4);
                 }
             }
             return true;
@@ -2130,6 +2158,7 @@ int ui_run(void)
                 if (action == 1) do_delete_backup();
                 else if (action == 2) do_delete_download();
                 else if (action == 3) do_logout();
+                else if (action == 4) do_delete_community();
             } else if (down & HidNpadButton_B) {
                 g.confirm_active = false;
             }

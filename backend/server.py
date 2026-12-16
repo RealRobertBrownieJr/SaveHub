@@ -1156,6 +1156,7 @@ class Handler(BaseHTTPRequestHandler):
             if s["owner_id"] != user["id"] and user["role"] != "admin":
                 return self.error(403, "not your save", "forbidden")
             app.db.run("DELETE FROM saves WHERE id=?", (s["id"],))
+            app.storage.delete_archive(s["archive_path"])
             return self.send_json(200, {"ok": True, "deleted": s["id"]})
 
         m = re.fullmatch(r"/api/v1/saves/(\d+)/download", path)

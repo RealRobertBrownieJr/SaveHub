@@ -23,3 +23,4 @@
 - Design notes (next batch): Installed Games page -> two sections: Local saves and Community saves; rename Browse Games to Community Saves.
 - HTTPS fix: console `http.c` now uses `socketSslConnectionSetSocketDescriptor()` wrapper and closes the returned dup fd before `sslConnectionClose` (fixed repeated `0xe87b` / "cannot reach server" after first request). Verified live upload from console (Gal*Gun Returns).
 - Default server URL in `common.c` changed from old LAN address to `https://savehub.example.com` so a fresh NRO with no config works out of the box.
+- Self-delete: Recently Uploaded tab supports X to delete your own upload (confirm modal, client checks uploader username, backend enforces owner/admin via `DELETE /api/v1/saves/{id}` and now also removes the stored archive). Live-tested wrong-user 403 and owner delete 200.

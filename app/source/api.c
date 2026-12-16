@@ -402,6 +402,19 @@ int api_report(int save_id, const char* reason, const char* details, char* err, 
     return 0;
 }
 
+int api_delete_save(int save_id, char* err, size_t err_cap)
+{
+    char path[128];
+    snprintf(path, sizeof path, "/api/v1/saves/%d", save_id);
+    char* resp = NULL;
+    int status = 0;
+    int rc = http_request("DELETE", path, true, NULL, NULL, 0, NULL, NULL, &status, &resp, NULL, 0);
+    if (rc != 0) { set_err(err, err_cap, "network error"); free(resp); return -1; }
+    if (status != 200) { if (!get_err(resp, err, err_cap)) set_err(err, err_cap, "delete failed"); free(resp); return -1; }
+    free(resp);
+    return 0;
+}
+
 int api_put_icon(const char* title_id, const uint8_t* jpeg, size_t len)
 {
     char path[128];
