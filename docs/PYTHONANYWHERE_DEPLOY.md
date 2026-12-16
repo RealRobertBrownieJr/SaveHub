@@ -3,8 +3,6 @@
 SaveHub's backend is live on a free PythonAnywhere Beginner account:
 
 - URL: `https://savehub.example.com`
-- Account username: `savehub-user`
-- Login email: `dev@example.com` (password saved in `C:\Users\dev\.savehub-pythonanywhere.json`)
 - Disk: 512 MB persistent, includes SQLite DB + icons + uploaded archives
 - HTTPS: forced (`force_https`), certificate managed by PythonAnywhere
 - Backend: original `backend/server.py`, served through `pythonanywhere/wsgi.py`

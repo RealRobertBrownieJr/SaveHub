@@ -1,5 +1,5 @@
 # Starts SaveHub backend (catbox storage) + an account-free HTTPS tunnel (local.tunnel / loca.lt).
-# loca.lt resolves through the DNS filter; lhr.life / trycloudflare / serveo subdomains are blocked there.
+# loca.lt resolves on many networks; lhr.life / trycloudflare / serveo subdomains may be blocked.
 # Usage: powershell -ExecutionPolicy Bypass -File tools\cloud_tunnel.ps1
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
@@ -54,7 +54,7 @@ if (-not $url) {
 $url | Set-Content tunnel_url.txt
 Write-Host ""
 Write-Host "Tunnel URL: $url"
-Write-Host "Enter this in SaveHub -> Settings -> Server URL (loca.lt resolves on your DNS filter)."
+Write-Host "Enter this in SaveHub -> Settings -> Server URL."
 Write-Host "PC must stay on. New URL each time you run this script."
 Write-Host ""
 try {

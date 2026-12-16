@@ -10,11 +10,11 @@ Older paths kept below for reference:
   - `tools\cloud_tunnel.ps1` starts backend with `SAVEHUB_STORAGE=catbox`, opens `https://<random>.loca.lt`, prints URL + health.
   - Set `SAVEHUB_STORAGE=catbox` in env when starting backend manually. Archives upload to `https://catbox.moe/user/api.php`
     (anonymous, 200 MB/file, permanent); `backend\data\objects\archives\_catbox_map.json` maps sha256 key -> catbox URL.
-  - `loca.lt` is used because your DNS filter blocks `lhr.life`, `trycloudflare`, `serveo`, `pinggy` subdomains.
+  - `loca.lt` is used because some DNS filters block `lhr.life`, `trycloudflare`, `serveo`, `pinggy` subdomains.
   - Console: Settings -> Server URL -> printed `https://*.loca.lt` URL.
   - Limits: PC must stay on, URL changes per tunnel restart, catbox files cannot be deleted remotely (anonymous).
 - **Option B (permanent, cheap, no domain purchase):** any Ubuntu VPS + `https://<VPS_IP>.sslip.io` (resolves through your
-  DNS filter, Caddy gets a Let's Encrypt cert automatically) + catbox storage. One command on the VPS:
+  Caddy gets a Let's Encrypt cert automatically) + catbox storage. One command on the VPS:
   `sudo bash tools/deploy_vps.sh <VPS_IP>.sslip.io`.
   VPS picks with no real-info/KYC requirements: BuyVM (crypto), BitLaunch (crypto), Njalla (crypto), or any €4/mo provider.
   Optional later: Cloudflare R2 (needs Cloudflare account) — set `SAVEHUB_STORAGE=r2` + `SAVEHUB_R2_*` in `.env`.

@@ -10,4 +10,4 @@
 - **Restore safety.** Never overwrite silently: download -> SHA-256 verify -> safe extract -> backup existing -> restore -> commit -> per-file verify -> report. Backup retained on failure.
 - **Checkpoint reference only.** Reimplemented mount/backup logic in C; no GPL code linked. Attribution in README.
 - **HTTPS.** Terminated at Caddy in production. Console HTTPS via system ssl service planned.
-- **Dev vs prod hosting.** Dev on PC LAN (127.0.0.1:8787); prod target: VPS/Oracle free tier + Caddy + R2.
+- **Dev vs prod hosting.** Dev on a local LAN backend; prod target: VPS/Oracle free tier + Caddy + R2.

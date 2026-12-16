@@ -5,7 +5,7 @@ Permanent host for the SaveHub API. No credit card, no VPS, no domain purchase:
 - Database: Cloudflare D1 (SQLite) — users, devices, tokens, saves, ratings, reports
 - Icons: D1 table `icons` (base64, <=512 KB each)
 - Archives: catbox.moe (anonymous, 200 MB/file)
-- URL: `https://savehub-api.<your-subdomain>.workers.dev` (resolves through your DNS filter)
+- URL: `https://savehub-api.<your-subdomain>.workers.dev` (resolves on many networks)
 
 Free plan limits (enough for a community): Workers 100k requests/day, D1 5 GB / 5M rows read/day,
 128 MB memory per request, 10 ms CPU per request (PBKDF2 login is the heaviest path; device auth skips it).
@@ -13,13 +13,13 @@ Free plan limits (enough for a community): Workers 100k requests/day, D1 5 GB / 
 ## One-time setup (needs you, browser)
 
 1. Create a Cloudflare account at https://dash.cloudflare.com/sign-up (email + password only, free plan).
-2. Open a terminal in `C:\Users\dev\SaveHub\worker` and run:
+2. Open a terminal in the `worker/` directory and run:
    ```
    npx wrangler login
    ```
    A browser opens; click **Allow**. Wrangler stores the OAuth token on this PC, no password shared.
 
-## Deploy (assistant runs these once login is done)
+## Deploy
 
 ```bash
 cd worker
