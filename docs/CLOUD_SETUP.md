@@ -1,7 +1,7 @@
 # SaveHub Cloud Setup
 
 **Current permanent host: PythonAnywhere** — see `docs/PYTHONANYWHERE_DEPLOY.md`.
-Live backend: `https://savehub.example.com` (free Beginner account, no card,
+The default community backend is built into the app (free Beginner account, no card,
 persistent 512 MB disk, forced HTTPS). The console config already points there.
 
 Older paths kept below for reference:

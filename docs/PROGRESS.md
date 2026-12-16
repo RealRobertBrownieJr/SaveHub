@@ -2,10 +2,10 @@
 
 ## 2026-12-16
 - Cloudflare Workers abandoned: new accounts hit `10034` even after email verification (Cloudflare API returns success but `email_verified` stays `false`). Railway OTP login also failed (`400 code incorrect or has expired`).
-- PythonAnywhere free Beginner account created (`savehub-user`), email confirmed.
+- PythonAnywhere free Beginner account created, email confirmed.
 - Added `pythonanywhere/wsgi.py` (WSGI adapter around `server.Handler` + `HybridStorage` local disk with catbox fallback).
-- Migrated SQLite DB (checkpointed), icons and archives to `/home/savehub-user/savehub/data`.
-- Live backend deployed at `https://savehub.example.com`; smoke tested health, feed, icons, existing archive download, device auth, new upload/commit/download, delete.
+- Migrated SQLite DB (checkpointed), icons and archives to the host's persistent data directory.
+- Live backend deployed; smoke tested health, feed, icons, existing archive download, device auth, new upload/commit/download, delete.
 - Console `/switch/SaveHub/config.json` server URL switched to the PythonAnywhere HTTPS URL.
 - Added `tools/deploy_pythonanywhere.py` and `docs/PYTHONANYWHERE_DEPLOY.md`.
 - Discovery: test console with ns2mcp 0.4.0, firmware 23.0.1, 180 GB free SD. 77 installed titles, 209 saves.
@@ -22,7 +22,7 @@
 - Device identity: backend `POST /auth/device` + `PATCH /users/me`, `devices` table; tests 12/12. Console auto-provisions per Switch profile with a random 64-hex key stored in `profile_keys` config; display name = Switch nickname; Profile screen edits SaveHub username only.
 - Design notes (next batch): Installed Games page -> two sections: Local saves and Community saves; rename Browse Games to Community Saves.
 - HTTPS fix: console `http.c` now uses `socketSslConnectionSetSocketDescriptor()` wrapper and closes the returned dup fd before `sslConnectionClose` (fixed repeated `0xe87b` / "cannot reach server" after first request). Verified live upload from console (Gal*Gun Returns).
-- Default server URL in `common.c` changed from old LAN address to `https://savehub.example.com` so a fresh NRO with no config works out of the box.
+- Default server URL in `common.c` changed from old LAN address to the hosted HTTPS backend so a fresh NRO with no config works out of the box.
 - Self-delete: Recently Uploaded tab supports X to delete your own upload (confirm modal, client checks uploader username, backend enforces owner/admin via `DELETE /api/v1/saves/{id}` and now also removes the stored archive). Live-tested wrong-user 403 and owner delete 200.
 - Switch 2 titles: added `nsGetApplicationControlData2` flag1=1 lookup (as in Checkpoint Switch 2 fork), compressed NACP inflate accepts Z_OK/Z_BUF_ERROR, titles now 79 on test console including all Switch 2 saves.
 - Upload flow: complete message now `Upload complete: <save name>` (save # removed); uploads send game icon via ControlData with `/nx2-flow/cache/<tid>.jpg` fallback.

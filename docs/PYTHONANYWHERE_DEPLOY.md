@@ -2,7 +2,7 @@
 
 SaveHub's backend is live on a free PythonAnywhere Beginner account:
 
-- URL: `https://savehub.example.com`
+- URL: `https://<your-pythonanywhere-username>.pythonanywhere.com`
 - Disk: 512 MB persistent, includes SQLite DB + icons + uploaded archives
 - HTTPS: forced (`force_https`), certificate managed by PythonAnywhere
 - Backend: original `backend/server.py`, served through `pythonanywhere/wsgi.py`
@@ -14,14 +14,14 @@ SaveHub's backend is live on a free PythonAnywhere Beginner account:
 - `HybridStorage` stores new uploads on PythonAnywhere's persistent disk and falls back
   to `_catbox_map.json` / `files.catbox.moe` if an older archive is not on disk.
 - Existing SQLite data (users, devices, saves, ratings) and icons were migrated.
-- Console config `/switch/SaveHub/config.json` now has
-  `server = https://savehub.example.com`.
+- Console config `/switch/SaveHub/config.json` stores the server URL used at runtime.
 
 ## Redeploy updates
 
 Set the PythonAnywhere API token and run the deploy script:
 
 ```powershell
+$env:PYTHONANYWHERE_USER  = "<your-pythonanywhere-username>"
 $env:PYTHONANYWHERE_TOKEN = "<token from Account -> API Token>"
 python tools\deploy_pythonanywhere.py
 ```

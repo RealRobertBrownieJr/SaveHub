@@ -5,7 +5,7 @@ Usage (PowerShell):
   python tools\\deploy_pythonanywhere.py
 
 Optional env vars:
-  PYTHONANYWHERE_USER  (default: savehub-user)
+  PYTHONANYWHERE_USER  (required)
   PYTHONANYWHERE_HOST  (default: www.pythonanywhere.com)
 
 Uploads backend/server.py and pythonanywhere/wsgi.py, rewrites the web app WSGI
@@ -26,7 +26,7 @@ import uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-USER = os.environ.get("PYTHONANYWHERE_USER", "savehub-user")
+USER = os.environ.get("PYTHONANYWHERE_USER", "").strip()
 HOST = os.environ.get("PYTHONANYWHERE_HOST", "www.pythonanywhere.com")
 TOKEN = os.environ.get("PYTHONANYWHERE_TOKEN", "").strip()
 DOMAIN = f"{USER}.pythonanywhere.com"
@@ -34,6 +34,8 @@ REMOTE_ROOT = f"/home/{USER}/savehub/"
 
 if not TOKEN:
     raise SystemExit("Set PYTHONANYWHERE_TOKEN first (Account -> API Token).")
+if not USER:
+    raise SystemExit("Set PYTHONANYWHERE_USER to your PythonAnywhere username.")
 
 
 def api_request(method: str, path: str, data: bytes | None = None, content_type: str | None = None):

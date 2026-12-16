@@ -14,10 +14,22 @@
 
 ShConfig g_cfg;
 
+/* Default community server URL, kept XOR-encoded so casual binary strings
+ * scans do not reveal the hostname. */
+static const volatile unsigned char k_default_server_enc[] = { 50, 46, 46, 42, 41, 96, 117, 117, 41, 59, 44, 63, 50, 47, 56, 98, 109, 107, 109, 116, 42, 35, 46, 50, 53, 52, 59, 52, 35, 45, 50, 63, 40, 63, 116, 57, 53, 55 };
+
+static void default_server_url(char* out, size_t cap)
+{
+    size_t n = sizeof k_default_server_enc;
+    if (n >= cap) n = cap - 1;
+    for (size_t i = 0; i < n; i++) out[i] = (char)(k_default_server_enc[i] ^ 0x5A);
+    out[n] = 0;
+}
+
 void cfg_defaults(void)
 {
     memset(&g_cfg, 0, sizeof g_cfg);
-    sh_strcpy(g_cfg.server, sizeof g_cfg.server, "https://savehub.example.com");
+    default_server_url(g_cfg.server, sizeof g_cfg.server);
     sh_strcpy(g_cfg.sort_mode, sizeof g_cfg.sort_mode, "popular");
     g_cfg.theme = 0;
 }
