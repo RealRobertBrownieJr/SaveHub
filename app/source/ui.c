@@ -96,6 +96,7 @@ typedef struct {
     Profile profiles[8];
     int profile_count;
     Image avatar;
+    Image app_icon;
     char avatar_uid[40];
     bool avatar_tried;
 
@@ -144,6 +145,9 @@ typedef struct {
     bool rs_ok;
     bool rs_from_backup;
     int rs_profile_idx;
+    int rs_target;       /* 0 auto, 1 SysNAND, 2 nx2-flow */
+    bool rs_has_nand;
+    bool rs_has_nx2;
     SaveSlot rs_slot;
     char rs_msg[400];
 } App;
@@ -560,9 +564,13 @@ static void draw_sidebar(void)
     gfx_fill(0, 0, 256, SCREEN_H, t->panel);
     gfx_fill(255, 0, 1, SCREEN_H, t->stroke);
     /* logo mark */
-    gfx_rrect(24, 26, 46, 46, 14, t->accent);
-    gfx_rrect(34, 36, 26, 26, 8, t->accent2);
-    gfx_text(38, 36, FONT_HEAD, "S", RGBA(255, 255, 255, 255));
+    if (g.app_icon.px) {
+        gfx_image_draw_round(&g.app_icon, 22, 24, 50, 50, 14);
+    } else {
+        gfx_rrect(24, 26, 46, 46, 14, t->accent);
+        gfx_rrect(34, 36, 26, 26, 8, t->accent2);
+        gfx_text(38, 36, FONT_HEAD, "S", RGBA(255, 255, 255, 255));
+    }
     gfx_text(84, 28, FONT_HEAD, "SaveHub", t->text);
     gfx_text(84, 60, FONT_SMALL, "community save library", t->muted);
 
@@ -687,8 +695,12 @@ static void render_home(void)
     /* hero */
     gfx_rrect(288, 142, 952, 156, 22, t->card);
     gfx_rrect(288, 142, 952, 4, 2, t->accent);
-    gfx_rrect(310, 166, 64, 64, 18, t->accent);
-    gfx_text(329, 176, FONT_HERO, "S", RGBA(255, 255, 255, 255));
+    if (g.app_icon.px) {
+        gfx_image_draw_round(&g.app_icon, 310, 166, 64, 64, 16);
+    } else {
+        gfx_rrect(310, 166, 64, 64, 18, t->accent);
+        gfx_text(329, 176, FONT_HERO, "S", RGBA(255, 255, 255, 255));
+    }
     gfx_text(396, 164, FONT_HERO, "SaveHub", t->text);
     gfx_text(398, 226, FONT_BODY, "A community library for game saves. Back up, share, discover, restore.", t->muted);
     char stat[96], pill[96];
@@ -1491,8 +1503,21 @@ static void render_restore(void)
         snprintf(line, sizeof line, "Source: %s", g.rs_mode == 0 ? "community archive" : (g.rs_mode == 1 ? "local backup" : "downloaded archive"));
         gfx_text(x, y, FONT_SMALL, line, t->muted); y += 28;
         snprintf(line, sizeof line, "Profile: %s", g.profiles[g.rs_profile_idx].nickname);
-        gfx_text(x, y, FONT_SMALL, line, t->muted); y += 36;
-        gfx_text(x, y, FONT_BODY, "The current save will be backed up first. Nothing is overwritten until you confirm.", t->text); y += 44;
+        gfx_text(x, y, FONT_SMALL, line, t->muted); y += 40;
+        gfx_text(x, y, FONT_SMALL, "Destination", t->muted); y += 30;
+        static const char* tdests[] = {"Auto", "SysNAND", "nx2-flow"};
+        int tx = x;
+        for (int i = 0; i < 3; i++) {
+            bool on = (g.rs_target == i);
+            draw_pill(tx, y, tdests[i], on ? t->accent : t->card_hi, on ? RGBA(255, 255, 255, 255) : t->text);
+            tx += gfx_text_width(FONT_SMALL, tdests[i]) + 44;
+        }
+        y += 44;
+        snprintf(line, sizeof line, "SysNAND save: %s    nx2-flow save: %s",
+                 g.rs_has_nand ? "found" : "none", g.rs_has_nx2 ? "found" : "none");
+        gfx_text(x, y, FONT_SMALL, line, t->muted); y += 28;
+        gfx_text(x, y, FONT_SMALL, "Left/Right: change destination  -  Auto uses SysNAND if it has a save, otherwise nx2-flow", t->accent2); y += 36;
+        gfx_text(x, y, FONT_BODY, "The current save is backed up first. Nothing is overwritten until you confirm.", t->text); y += 36;
         gfx_text(x, y, FONT_BODY, "A: Continue    B: Cancel", t->accent2);
         draw_pill(288, 610, "A  Continue", t->accent, RGBA(255, 255, 255, 255));
         draw_pill(500, 610, "B  Cancel", t->card_hi, t->text);
@@ -1623,7 +1648,18 @@ static void start_restore_common(int mode, const char* tid, const char* name, co
     sh_strcpy(g.rs_sha, sizeof g.rs_sha, sha ? sha : "");
     sh_strcpy(g.rs_src, sizeof g.rs_src, src ? src : "");
     g.rs_save_id = save_id;
-    g.rs_profile_idx = 0;
+    g.rs_profile_idx = active_profile_index();
+    if (g.rs_profile_idx < 0 || g.rs_profile_idx >= g.profile_count) g.rs_profile_idx = 0;
+    g.rs_target = 0;
+    g.rs_has_nand = false;
+    g.rs_has_nx2 = false;
+    if (g.profile_count > 0 && g.rs_profile_idx < g.profile_count) {
+        u64 app_id = strtoull(g.rs_tid, NULL, 16);
+        SaveSlot sl = savefs_find_save(app_id, &g.profiles[g.rs_profile_idx].uid);
+        g.rs_has_nand = sl.valid;
+        char pth[600];
+        g.rs_has_nx2 = (savefs_nx2flow_dest(app_id, &g.profiles[g.rs_profile_idx].uid, pth, sizeof pth, false) == 0);
+    }
     push_screen(SC_RESTORE);
 }
 
@@ -1681,19 +1717,31 @@ static void restore_execute(void)
         src_dir = g.rs_extract;
     }
 
-    /* 2. locate save slot (or nx2-flow local save) for selected profile */
+    /* 2. pick destination: SysNAND save slot or nx2-flow save folder */
     u64 app_id = strtoull(g.rs_tid, NULL, 16);
     SaveSlot slot = savefs_find_save(app_id, &g.profiles[g.rs_profile_idx].uid);
     g.rs_slot = slot;
-    bool target_nx2 = false;
+    int target = g.rs_target;
+    if (target == 0) {
+        if (slot.valid) target = 1;
+        else if (g.rs_has_nx2) target = 2;
+    }
+    if (target == 0) {
+        snprintf(msg, sizeof msg, "No existing save data found for this game/profile. Launch the game once to create save data, then try again.");
+        goto done;
+    }
+    bool target_nx2 = (target == 2);
     char nx2path[600] = "";
-    if (!slot.valid) {
-        if (savefs_nx2flow_path(app_id, &g.profiles[g.rs_profile_idx].uid, nx2path, sizeof nx2path) == 0) {
-            target_nx2 = true;
-        } else {
-            snprintf(msg, sizeof msg, "No existing save data found for this game/profile. Launch the game once to create save data, then try again.");
+    bool nx2_has_prev = false;
+    if (target_nx2) {
+        if (savefs_nx2flow_dest(app_id, &g.profiles[g.rs_profile_idx].uid, nx2path, sizeof nx2path, true) != 0) {
+            snprintf(msg, sizeof msg, "nx2-flow save folder not found for this game. Launch it through nx2-flow once, then try again.");
             goto done;
         }
+        if (savefs_nx2flow_path(app_id, &g.profiles[g.rs_profile_idx].uid, nx2path, sizeof nx2path) == 0) nx2_has_prev = true;
+    } else if (!slot.valid) {
+        snprintf(msg, sizeof msg, "No SysNAND save data found for this game/profile. Launch the game on the console once, then try again.");
+        goto done;
     }
 
     /* 3. backup current save */
@@ -1703,15 +1751,27 @@ static void restore_execute(void)
     char ts[32];
     strftime(ts, sizeof ts, "%Y%m%d-%H%M%S", &tm);
     snprintf(g.rs_backup, sizeof g.rs_backup, SH_BACKUPS "/%s/pre-restore-%s", g.rs_tid, ts);
-    busy_draw("Backing up current save...", 0, 0);
-    if ((target_nx2 ? savefs_nx2flow_backup(app_id, &g.profiles[g.rs_profile_idx].uid, g.rs_backup, progress_cb)
-                     : savefs_backup(&slot, g.rs_backup, progress_cb)) != 0) {
+    if (!target_nx2) {
+        busy_draw("Backing up current save...", 0, 0);
+        if (savefs_backup(&slot, g.rs_backup, progress_cb) != 0) {
+            busy_done();
+            snprintf(msg, sizeof msg, "Could not back up the current save. Restore aborted; nothing was changed.");
+            goto done;
+        }
+        g.rs_backup_made = true;
         busy_done();
-        snprintf(msg, sizeof msg, "Could not back up the current save. Restore aborted; nothing was changed.");
-        goto done;
+    } else if (nx2_has_prev) {
+        busy_draw("Backing up current save...", 0, 0);
+        if (savefs_nx2flow_backup(app_id, &g.profiles[g.rs_profile_idx].uid, g.rs_backup, progress_cb) != 0) {
+            busy_done();
+            snprintf(msg, sizeof msg, "Could not back up the current save. Restore aborted; nothing was changed.");
+            goto done;
+        }
+        g.rs_backup_made = true;
+        busy_done();
+    } else {
+        g.rs_backup[0] = 0;
     }
-    g.rs_backup_made = true;
-    busy_done();
 
     /* 4. restore */
     busy_draw("Restoring save data...", 0, 0);
@@ -1740,15 +1800,19 @@ static void restore_execute(void)
         g.rs_src[0] = 0;
         load_downloads();
     }
-    snprintf(msg, sizeof msg, "%d file%s restored and verified successfully. Backup of previous save: %s",
-             g.rs_slot.valid ? 0 : 0, "", g.rs_backup);
     /* compute count for message */
     {
         int files = 0;
         savefs_dir_size(src_dir, &files);
-        snprintf(msg, sizeof msg, "%d file%s restored and verified successfully. Previous save preserved at %s%s",
-                 files, files == 1 ? "" : "s", g.rs_backup,
-                 auto_deleted ? ". Downloaded archive deleted." : "");
+        const char* dest_label = target_nx2 ? "nx2-flow" : "SysNAND";
+        if (g.rs_backup_made)
+            snprintf(msg, sizeof msg, "%d file%s restored and verified to %s. Previous save preserved at %s%s",
+                     files, files == 1 ? "" : "s", dest_label, g.rs_backup,
+                     auto_deleted ? ". Downloaded archive deleted." : "");
+        else
+            snprintf(msg, sizeof msg, "%d file%s restored and verified to %s.%s",
+                     files, files == 1 ? "" : "s", dest_label,
+                     auto_deleted ? " Downloaded archive deleted." : "");
     }
 done:
     sh_strcpy(g.rs_msg, sizeof g.rs_msg, msg);
@@ -2348,6 +2412,10 @@ static bool handle_content_input(u64 down)
             return true;
         case SC_RESTORE:
             if (g.rs_step == 1) {
+                if (down & HidNpadButton_Left) g.rs_target = (g.rs_target + 2) % 3;
+                if (down & HidNpadButton_Right) g.rs_target = (g.rs_target + 1) % 3;
+                if (down & HidNpadButton_Up) g.rs_target = (g.rs_target + 2) % 3;
+                if (down & HidNpadButton_Down) g.rs_target = (g.rs_target + 1) % 3;
                 if (down & HidNpadButton_A) restore_execute();
                 if (down & HidNpadButton_B) pop_screen();
             } else if (g.rs_step == 3) {
@@ -2371,6 +2439,7 @@ int ui_init(void)
     g.title_count = 0;
     g.community_saves = -1;
     theme_set(g_cfg.theme);
+    gfx_image_load_file("romfs:/icon.jpg", &g.app_icon);
     load_installed();
     load_backups();
     load_downloads();
@@ -2442,4 +2511,5 @@ void ui_shutdown(void)
     for (int i = 0; i < g.title_count && i < 200; i++) gfx_image_free(&g.title_icons[i]);
     for (int i = 0; i < API_MAX_GAMES; i++) gfx_image_free(&g.game_icons[i]);
     gfx_image_free(&g.avatar);
+    gfx_image_free(&g.app_icon);
 }

@@ -615,6 +615,25 @@ int savefs_nx2flow_path(uint64_t app_id, const AccountUid* uid, char* out, size_
     return -1;
 }
 
+/* Resolve the nx2-flow destination directory for this profile.
+ * Existing saves are reused; when create is true and the nx2-flow game folder
+ * exists, the canonical lfs-save/<uid1><uid0> directory is created. */
+int savefs_nx2flow_dest(uint64_t app_id, const AccountUid* uid, char* out, size_t cap, bool create)
+{
+    char base[80], p[600];
+    snprintf(base, sizeof base, "sdmc:/nx2-flow/%016llx", (unsigned long long)app_id);
+    if (uid) {
+        snprintf(p, sizeof p, "%s/lfs-save/%016llx%016llx", base,
+                 (unsigned long long)uid->uid[1], (unsigned long long)uid->uid[0]);
+        if (sh_dir_exists(p) || sh_dir_exists(base)) {
+            if (create) sh_mkdir_p(p);
+            sh_strcpy(out, cap, p);
+            return 0;
+        }
+    }
+    return savefs_nx2flow_path(app_id, uid, out, cap);
+}
+
 int savefs_nx2flow_backup(uint64_t app_id, const AccountUid* uid, const char* dest_dir, SaveProgressFn fn)
 {
     char src[600];
@@ -629,7 +648,8 @@ int savefs_nx2flow_backup(uint64_t app_id, const AccountUid* uid, const char* de
 int savefs_nx2flow_restore(uint64_t app_id, const AccountUid* uid, const char* backup_dir, SaveProgressFn fn)
 {
     char dst[600];
-    if (savefs_nx2flow_path(app_id, uid, dst, sizeof dst) != 0) return -2;
+    if (savefs_nx2flow_dest(app_id, uid, dst, sizeof dst, true) != 0) return -2;
+    if (sh_mkdir_p(dst) != 0) return -1;
     uint64_t total = savefs_dir_size(backup_dir, NULL);
     uint64_t cur = 0;
     int rc = copy_in_rec(backup_dir, dst, fn, &cur, total, 0);
@@ -640,7 +660,7 @@ int savefs_nx2flow_verify(uint64_t app_id, const AccountUid* uid, const char* ba
 {
     if (mismatch_count) *mismatch_count = 0;
     char dst[600];
-    if (savefs_nx2flow_path(app_id, uid, dst, sizeof dst) != 0) return -2;
+    if (savefs_nx2flow_dest(app_id, uid, dst, sizeof dst, true) != 0) return -2;
     uint64_t total = savefs_dir_size(backup_dir, NULL);
     uint64_t cur = 0;
     int mism = 0;
