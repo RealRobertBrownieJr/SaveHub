@@ -8,10 +8,29 @@ $(error "Please set DEVKITPRO in your environment. export DEVKITPRO=<path to>/de
 endif
 
 TOPDIR ?= $(CURDIR)
-include $(DEVKITPRO)/libounce/switch2_rules
 
+# Build for Switch 2 by default (libounce). Use PLATFORM=switch1 with standard
+# libnx to produce a Switch 1 compatible NRO (build_switch1.ps1).
+PLATFORM ?= switch2
+ifeq ($(PLATFORM),switch1)
+include $(DEVKITPRO)/libnx/switch_rules
+LIBNX		:=	$(DEVKITPRO)/libnx
+TARGET		:=	savehub_switch1
+BUILD		:=	build_switch1
+ARCH		:=	-march=armv8-a+crc+crypto -mtp=soft -fPIE
+PLAT_DEFS	:=	-D__SWITCH__
+LIBS		:=	-lminizip -lz -lnx
+LIBDIRS		:=	$(PORTLIBS) $(LIBNX)
+else
+include $(DEVKITPRO)/libounce/switch2_rules
 TARGET		:=	savehub
 BUILD		:=	build
+ARCH		:=	$(SWITCH2_CPU) -mtp=soft -fPIE
+PLAT_DEFS	:=	-D__SWITCH__ -D__SWITCH2__
+LIBS		:=	-lminizip -lz -lnx
+LIBDIRS		:=	$(PORTLIBS) $(PORTLIBS_SWITCH2) $(LIBNX)
+endif
+
 SOURCES		:=	source
 DATA		:=	data
 INCLUDES	:=	include
@@ -23,21 +42,15 @@ APP_VERSION	:=	0.1.0
 APP_TITLEID	:=	0100000000005348
 APP_ICON	:=	$(CURDIR)/icon.jpg
 
-ARCH	:=	$(SWITCH2_CPU) -mtp=soft -fPIE
-
 CFLAGS	:=	-g -Wall -O2 -ffunction-sections -fdata-sections \
 			$(ARCH) $(DEFINES)
 
-CFLAGS	+=	$(INCLUDE) -D__SWITCH__ -D__SWITCH2__
+CFLAGS	+=	$(INCLUDE) $(PLAT_DEFS)
 
 CXXFLAGS	:=	$(CFLAGS) -fno-rtti -fno-exceptions
 
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-specs=$(LIBNX)/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
-
-LIBS	:=	-lminizip -lz -lnx
-
-LIBDIRS	:=	$(PORTLIBS) $(PORTLIBS_SWITCH2) $(LIBNX)
 
 #---------------------------------------------------------------------------------
 ifneq ($(BUILD),$(notdir $(CURDIR)))

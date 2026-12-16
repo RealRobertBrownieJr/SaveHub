@@ -115,7 +115,11 @@ static const char* pick_name(NacpStruct* n)
     if (((const unsigned char*)n)[0x3215] == 1) return "";
     NacpLanguageEntry* le = NULL;
     if (R_SUCCEEDED(nacpGetLanguageEntry(n, &le)) && le && le->name[0]) return le->name;
+#ifdef __SWITCH2__
     for (int i = 0; i < 16; i++) if (n->lang_data.lang[i].name[0]) return n->lang_data.lang[i].name;
+#else
+    for (int i = 0; i < 16; i++) if (n->lang[i].name[0]) return n->lang[i].name;
+#endif
     return "";
 }
 

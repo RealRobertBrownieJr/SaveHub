@@ -2090,10 +2090,12 @@ static void upload_commit(void)
     }
     snprintf(tags_json + o, sizeof tags_json - o, "]");
     char meta[2400];
+    const char* compat = (g.up_tid[0] == '0' && g.up_tid[1] == '4')
+                             ? "Switch 2 only" : "Switch 1 & Switch 2";
     snprintf(meta, sizeof meta,
         "{\"game_title_id\":\"%s\",\"game_name\":\"%s\",\"title\":\"%s\",\"description\":\"%s\","
-        "\"tags\":%s,\"game_version\":\"%s\",\"required_dlc\":\"\",\"compatibility\":\"Nintendo Switch 2 (SaveHub %s)\"}",
-        g.up_tid, eg, et, ed, tags_json, g.up_version, SH_VERSION);
+        "\"tags\":%s,\"game_version\":\"%s\",\"required_dlc\":\"\",\"compatibility\":\"%s\"}",
+        g.up_tid, eg, et, ed, tags_json, g.up_version, compat);
     int save_id = 0;
     char err[256] = "";
     busy_draw("Uploading archive to SaveHub...", 0, 0);

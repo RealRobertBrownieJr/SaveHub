@@ -163,6 +163,12 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def compat_for_title_id(tid: str) -> str:
+    """Switch 2 native titles use 04-prefixed title IDs; others are Switch 1 games
+    whose saves work on both Switch 1 and Switch 2."""
+    return "Switch 2 only" if (tid or "").lower().startswith("04") else "Switch 1 & Switch 2"
+
+
 def safe_title_id(tid: str) -> str | None:
     if not tid:
         return None
@@ -544,6 +550,14 @@ class App:
         self.limiter = RateLimiter()
         self.token_ttl = 60 * 60 * 24 * 30
         self.storage = storage or make_storage(self.archives)
+        # Normalize compatibility labels (older uploads were all tagged Switch 2).
+        try:
+            for r in self.db.query("SELECT id, game_title_id, compatibility FROM saves"):
+                c = compat_for_title_id(r["game_title_id"])
+                if r["compatibility"] != c:
+                    self.db.run("UPDATE saves SET compatibility=? WHERE id=?", (c, r["id"]))
+        except Exception:
+            pass
 
     # ---- auth ----
     def issue_token(self, user_id: int) -> str:
@@ -1164,7 +1178,7 @@ class Handler(BaseHTTPRequestHandler):
                     (
                         meta["game_title_id"], user["id"], user["username"], meta["title"], meta["description"],
                         json.dumps(meta["tags"]), meta["game_version"], meta["required_dlc"],
-                        meta["compatibility"], final_name, row["archive_size"], row["sha256"],
+                        compat_for_title_id(meta["game_title_id"]), final_name, row["archive_size"], row["sha256"],
                         row["unpacked_size"], row["file_count"], "approved", now(),
                     ),
                 )
