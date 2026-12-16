@@ -40,3 +40,4 @@
 - Fixed /api/v1/feed uploader filter (saves.owner_id column) that returned 500.
 - Local Backups: show game name + titleID + dd/mm/yy-HH:MM date; old folder names hidden. New select mode (Minus): A mark/unmark, X mark all/clear, Y delete marked, ZR restore marked, B exit. Bulk restore backs up current saves first.
 - Backup date format dd.mm.yy-HH:MM (e.g. 16.12.26-21:40); backup meta line: titleID date size.
+- Backup timestamps parsed from folder name / meta.json (stat mtime was unreliable on SD); Local Backups rows show LayeredFS (nx2-flow) or SysNAND pill.

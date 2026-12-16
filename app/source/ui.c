@@ -35,6 +35,7 @@ typedef struct {
     uint64_t size;
     long long created_at;
     bool external; /* Checkpoint dir */
+    bool nx2flow;  /* layeredfs (nx2-flow) backup */
 } BackupEntry;
 
 typedef struct {
@@ -384,6 +385,38 @@ static void parse_tid_from_folder(const char* folder, char* out, size_t cap, cha
     }
 }
 
+static bool digits_at(const char* p, int n)
+{
+    for (int i = 0; i < n; i++) if (p[i] < '0' || p[i] > '9') return false;
+    return true;
+}
+
+/* Parse a YYYYMMDD-HHMMSS stamp from anywhere in a folder name. */
+static long long backup_parse_time(const char* name)
+{
+    for (const char* p = name; *p; p++) {
+        if (digits_at(p, 8) && p[8] == '-' && digits_at(p + 9, 6)) {
+            int y = atoi((char[]){p[0], p[1], p[2], p[3], 0});
+            int mo = atoi((char[]){p[4], p[5], 0});
+            int d = atoi((char[]){p[6], p[7], 0});
+            int hh = atoi((char[]){p[9], p[10], 0});
+            int mm = atoi((char[]){p[11], p[12], 0});
+            int ss = atoi((char[]){p[13], p[14], 0});
+            if (y >= 2000 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31 &&
+                hh <= 23 && mm <= 59 && ss <= 59) {
+                struct tm tm;
+                memset(&tm, 0, sizeof tm);
+                tm.tm_year = y - 1900; tm.tm_mon = mo - 1; tm.tm_mday = d;
+                tm.tm_hour = hh; tm.tm_min = mm; tm.tm_sec = ss;
+                tm.tm_isdst = -1;
+                time_t t = mktime(&tm);
+                if (t > 0) return (long long)t;
+            }
+        }
+    }
+    return 0;
+}
+
 static const char* backup_game_name(const BackupEntry* b)
 {
     int ti = find_title(b->title_id);
@@ -416,29 +449,40 @@ static void scan_backup_root(const char* root, bool external)
             memset(e, 0, sizeof *e);
             sh_strcpy(e->title_id, sizeof e->title_id, tid);
             sh_strcpy(e->game_name, sizeof e->game_name, gname);
-            if (!e->game_name[0] || !strcasecmp(e->game_name, e->title_id)) {
-                /* fall back to meta.json game name */
-                char mpath[640];
-                snprintf(mpath, sizeof mpath, "%s/meta.json", bpath);
-                FILE* mf = fopen(mpath, "rb");
-                if (mf) {
-                    char buf[1024];
-                    size_t n = fread(buf, 1, sizeof buf - 1, mf);
-                    fclose(mf);
-                    buf[n] = 0;
-                    char gn[128] = "";
-                    if (sh_json_get_str(buf, "game_name", gn, sizeof gn) && gn[0])
-                        sh_strcpy(e->game_name, sizeof e->game_name, gn);
-                }
-            }
             sh_strcpy(e->name, sizeof e->name, be->d_name);
             sh_strcpy(e->path, sizeof e->path, bpath);
             e->external = external;
+            long long meta_created = 0;
+            /* meta.json: game name, created_at, source */
+            char mpath[640];
+            snprintf(mpath, sizeof mpath, "%s/meta.json", bpath);
+            FILE* mf = fopen(mpath, "rb");
+            if (mf) {
+                char buf[1024];
+                size_t n = fread(buf, 1, sizeof buf - 1, mf);
+                fclose(mf);
+                buf[n] = 0;
+                char gn[128] = "";
+                if (sh_json_get_str(buf, "game_name", gn, sizeof gn) && gn[0] &&
+                    (e->game_name[0] == 0 || !strcasecmp(e->game_name, e->title_id)))
+                    sh_strcpy(e->game_name, sizeof e->game_name, gn);
+                char src[32] = "";
+                if (sh_json_get_str(buf, "source", src, sizeof src) && !strcasecmp(src, "nx2-flow"))
+                    e->nx2flow = true;
+                double ca = 0;
+                if (sh_json_get_num(buf, "created_at", &ca) && ca > 0)
+                    meta_created = (long long)ca;
+            }
             int files = 0;
             e->size = savefs_dir_size(bpath, &files);
             if (files == 0) continue; /* skip empty dirs */
-            struct stat st;
-            if (stat(bpath, &st) == 0) e->created_at = (long long)st.st_mtime;
+            long long ts = backup_parse_time(be->d_name);
+            if (ts <= 0) ts = meta_created;
+            if (ts <= 0) {
+                struct stat st;
+                if (stat(bpath, &st) == 0) ts = (long long)st.st_mtime;
+            }
+            e->created_at = ts;
             g.backup_count++;
         }
         closedir(bd);
@@ -1227,8 +1271,13 @@ static void render_backups(void)
         sh_human_size(b->size, sz, sizeof sz);
         char line[220];
         snprintf(line, sizeof line, "%s  %s  %s", b->title_id, date, sz);
-        gfx_text_ellipsis(ix + 74, y + 40, 560, FONT_SMALL, line, t->muted);
-        if (b->external) draw_pill(1100, y + 44, "Checkpoint", t->card, t->accent2);
+        gfx_text_ellipsis(ix + 74, y + 40, 470, FONT_SMALL, line, t->muted);
+        if (b->external)
+            draw_pill(1100, y + 24, "Checkpoint", t->card, t->accent2);
+        if (b->nx2flow)
+            draw_pill(1040, y + 24, "LayeredFS", RGBA(125, 211, 252, 255), RGBA(8, 47, 73, 255));
+        else
+            draw_pill(1040, y + 24, "SysNAND", t->card, t->success);
     }
     draw_scrollbar(1248, y0, visible * (row_h + 8), g.backup_count, visible, g.backup_scroll);
 }
