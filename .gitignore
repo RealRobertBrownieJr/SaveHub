@@ -1,0 +1,25 @@
+# build / binary outputs
+app/build/
+app/savehub.elf
+app/savehub.nro
+app/savehub.nacp
+app/savehub.map
+app/*.out
+app/*.err
+app/fonttest.c
+app/fonttest.exe
+
+# backend runtime data and test artifacts
+backend/data/
+backend/server.out
+backend/server.err
+*.out
+*.err
+
+# reference clones / local tools
+reference/
+seed.py
+
+# python
+__pycache__/
+*.pyc

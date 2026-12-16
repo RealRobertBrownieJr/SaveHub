@@ -1,0 +1,50 @@
+#ifndef SAVEHUB_COMMON_H
+#define SAVEHUB_COMMON_H
+
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+#define SH_ROOT      "sdmc:/switch/SaveHub"
+#define SH_BACKUPS   "sdmc:/switch/SaveHub/backups"
+#define SH_DOWNLOADS "sdmc:/switch/SaveHub/downloads"
+#define SH_STAGING   "sdmc:/switch/SaveHub/staging"
+#define SH_CACHE     "sdmc:/switch/SaveHub/cache"
+#define SH_CONFIG    "sdmc:/switch/SaveHub/config.json"
+#define SH_CP_BACKUPS "sdmc:/switch/Checkpoint/saves"
+
+#define SH_VERSION "0.1.0"
+
+typedef struct {
+    char server[256];
+    char token[160];
+    char username[64];
+    char display_name[64];
+    int theme;       /* 0 dark, 1 light */
+    char sort_mode[16];
+} ShConfig;
+
+extern ShConfig g_cfg;
+
+void cfg_defaults(void);
+void cfg_load(void);
+int  cfg_save(void);
+
+void sh_strcpy(char* dst, size_t cap, const char* src);
+void sh_trim(char* s);
+int  sh_mkdir_p(const char* path);
+int  sh_rm_rf(const char* path);
+bool sh_file_exists(const char* path);
+bool sh_dir_exists(const char* path);
+int  sh_copy_file(const char* src, const char* dst);
+void sh_human_size(uint64_t bytes, char* out, size_t cap);
+void sh_time_str(long long epoch, char* out, size_t cap);
+long long sh_now(void);
+const char* sh_basename(const char* path);
+void sh_json_escape(const char* in, char* out, size_t cap);
+/* Extract a JSON string field into out; returns true if found. */
+bool sh_json_get_str(const char* json, const char* key, char* out, size_t cap);
+bool sh_json_get_num(const char* json, const char* key, double* out);
+void sh_sanitize_name(const char* in, char* out, size_t cap);
+
+#endif
