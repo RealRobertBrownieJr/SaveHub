@@ -11,6 +11,12 @@ int main(int argc, char** argv)
 {
     (void)argc; (void)argv;
 
+    sh_mkdir_p(SH_ROOT);
+#ifdef __SWITCH2__
+    sh_log("SaveHub boot platform=switch2");
+#else
+    sh_log("SaveHub boot platform=switch1");
+#endif
     if (R_FAILED(romfsInit())) {
         /* romfs is needed for the bundled font; keep running with fallback */
     }
@@ -20,6 +26,7 @@ int main(int argc, char** argv)
     if (!has_ssl) sh_log("sslInitialize failed");
     bool has_ns = R_SUCCEEDED(nsInitialize());
     if (R_FAILED(accountInitialize(AccountServiceType_Application))) { /* profile list empty */ }
+    sh_log("services ok romfs=1 has_ssl=%d has_ns=%d", has_ssl ? 1 : 0, has_ns ? 1 : 0);
 
     cfg_load();
     sh_mkdir_p(SH_ROOT);
@@ -28,6 +35,7 @@ int main(int argc, char** argv)
     sh_mkdir_p(SH_STAGING);
     sh_mkdir_p(SH_CACHE);
 
+    sh_log("config loaded");
     if (gfx_init() != 0) {
         socketExit();
         nifmExit();
@@ -36,7 +44,9 @@ int main(int argc, char** argv)
         return 1;
     }
 
+    sh_log("gfx init ok");
     ui_init();
+    sh_log("ui init ok");
     ui_run();
     ui_shutdown();
     gfx_exit();
