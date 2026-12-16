@@ -1401,7 +1401,74 @@ static void active_profile_info(char* uid_hex, size_t cap, char* nick, size_t nc
     sh_strcpy(nick, ncap, g.profiles[idx].nickname);
 }
 
-/* Device-key account per Switch profile. Creates one automatically on first use. */
+/* Write the current account token to /switch/SaveHub/account.token so another
+ * console can use the same SaveHub account/username. */
+static void profile_export_token(void)
+{
+    if (!g_cfg.token[0]) { toast("Not connected to SaveHub."); return; }
+    sh_mkdir_p(SH_ROOT);
+    char es[512], et[256], eu[128], ed[128];
+    sh_json_escape(g_cfg.server, es, sizeof es);
+    sh_json_escape(g_cfg.token, et, sizeof et);
+    sh_json_escape(g_cfg.username, eu, sizeof eu);
+    sh_json_escape(g_cfg.display_name, ed, sizeof ed);
+    FILE* f = fopen(SH_ACCOUNT_FILE, "wb");
+    if (!f) { toast("Could not write account.token"); return; }
+    fprintf(f, "{\n  \"server\": \"%s\",\n  \"username\": \"%s\",\n  \"display_name\": \"%s\",\n  \"token\": \"%s\"\n}\n",
+            es, eu, ed, et);
+    fclose(f);
+    g_cfg.account_linked = 1;
+    cfg_save();
+    sh_log("account token exported user=%s", g_cfg.username);
+    toast("Link file saved: /switch/SaveHub/account.token");
+}
+
+/* Import /switch/SaveHub/account.token and validate it with the server. */
+static int profile_import_token(bool quiet)
+{
+    if (!sh_file_exists(SH_ACCOUNT_FILE)) {
+        if (!quiet) toast("No account.token file found.");
+        return -1;
+    }
+    FILE* f = fopen(SH_ACCOUNT_FILE, "rb");
+    if (!f) { if (!quiet) toast("Could not read account.token"); return -1; }
+    char buf[2048];
+    size_t n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    char tok[160] = "", uname[64] = "";
+    sh_json_get_str(buf, "token", tok, sizeof tok);
+    sh_json_get_str(buf, "username", uname, sizeof uname);
+    if (!tok[0]) {
+        if (!quiet) toast("account.token is invalid.");
+        return -1;
+    }
+    char oldtok[160];
+    sh_strcpy(oldtok, sizeof oldtok, g_cfg.token);
+    sh_strcpy(g_cfg.token, sizeof g_cfg.token, tok);
+    ApiAuthResult r;
+    int rc = api_get_me(&r);
+    if (rc != 0) {
+        sh_strcpy(g_cfg.token, sizeof g_cfg.token, oldtok);
+        sh_log("account token import failed: %s", r.error);
+        if (!quiet) toast(r.error[0] ? r.error : "Account token is invalid or expired.");
+        return -1;
+    }
+    sh_strcpy(g_cfg.username, sizeof g_cfg.username, r.username[0] ? r.username : uname);
+    sh_strcpy(g_cfg.display_name, sizeof g_cfg.display_name, r.display_name);
+    g_cfg.account_linked = 1;
+    cfg_save();
+    sh_log("account token linked user=%s", g_cfg.username);
+    if (!quiet) {
+        char msg[128];
+        snprintf(msg, sizeof msg, "Linked to @%s", g_cfg.username);
+        toast(msg);
+    }
+    return 0;
+}
+
+/* Device-key account per Switch profile. Creates one automatically on first use.
+ * If account.token is present, that linked account is used instead. */
 static int profile_ensure(bool show_busy)
 {
     if (g.profile_count <= 0) return -1;
@@ -1409,12 +1476,35 @@ static int profile_ensure(bool show_busy)
     active_profile_info(uid, sizeof uid, nick, sizeof nick);
     if (!uid[0]) return -1;
     if (strcmp(g_cfg.profile_uid, uid) != 0) {
-        /* switched Switch profile: cached account belongs to the previous profile */
+        /* switched Switch profile: cached per-profile account belongs to previous profile,
+         * unless this console is linked to a shared account via account.token */
         sh_strcpy(g_cfg.profile_uid, sizeof g_cfg.profile_uid, uid);
         sh_strcpy(g_cfg.profile_name, sizeof g_cfg.profile_name, nick);
-        g_cfg.token[0] = g_cfg.username[0] = g_cfg.display_name[0] = 0;
+        if (!g_cfg.account_linked)
+            g_cfg.token[0] = g_cfg.username[0] = g_cfg.display_name[0] = 0;
     } else {
         sh_strcpy(g_cfg.profile_name, sizeof g_cfg.profile_name, nick);
+    }
+    if (sh_file_exists(SH_ACCOUNT_FILE)) {
+        if (show_busy) busy_draw("Connecting SaveHub profile...", 0, 0);
+        int irc = profile_import_token(true);
+        if (show_busy) busy_done();
+        if (irc == 0) return 0;
+    }
+    if (g_cfg.token[0]) {
+        if (show_busy) busy_draw("Connecting SaveHub profile...", 0, 0);
+        ApiAuthResult vr;
+        int vrc = api_get_me(&vr);
+        if (show_busy) busy_done();
+        if (vrc == 0) {
+            sh_strcpy(g_cfg.username, sizeof g_cfg.username, vr.username[0] ? vr.username : g_cfg.username);
+            sh_strcpy(g_cfg.display_name, sizeof g_cfg.display_name, vr.display_name);
+            cfg_save();
+            sh_log("profile_ensure reused user=%s token_len=%d", g_cfg.username, (int)strlen(g_cfg.token));
+            return 0;
+        }
+        g_cfg.token[0] = 0;
+        if (!g_cfg.account_linked) g_cfg.username[0] = g_cfg.display_name[0] = 0;
     }
     char key[80];
     if (!profile_key_get(uid, key, sizeof key)) {
@@ -1431,6 +1521,7 @@ static int profile_ensure(bool show_busy)
         sh_strcpy(g_cfg.token, sizeof g_cfg.token, r.token);
         sh_strcpy(g_cfg.username, sizeof g_cfg.username, r.username);
         sh_strcpy(g_cfg.display_name, sizeof g_cfg.display_name, r.display_name);
+        g_cfg.account_linked = 0;
         cfg_save();
         sh_log("profile_ensure ok user=%s token_len=%d", g_cfg.username, (int)strlen(g_cfg.token));
         return 0;
@@ -1497,7 +1588,7 @@ static void render_profile(void)
     const Theme* t = &g.th;
     draw_header("Profile", "Your Switch profile and SaveHub identity");
     int y = 150;
-    gfx_rrect(288, y, 952, 240, 20, t->card);
+    gfx_rrect(288, y, 952, 288, 20, t->card);
     const char* nick = g_cfg.profile_name[0] ? g_cfg.profile_name : "Switch player";
     profile_load_avatar();
     if (g.avatar.px) {
@@ -1513,16 +1604,21 @@ static void render_profile(void)
         char line[128];
         snprintf(line, sizeof line, "@%s", g_cfg.username);
         gfx_text_ellipsis(440, y + 104, 760, FONT_BODY, line, t->accent2);
-        draw_pill(318, y + 160, "A  Edit username", t->accent, RGBA(255, 255, 255, 255));
-        gfx_text(560, y + 168, FONT_SMALL, "Your SaveHub username appears on uploads and ratings.", t->muted);
+        draw_pill(318, y + 148, "A  Edit username", t->accent, RGBA(255, 255, 255, 255));
+        draw_pill(560, y + 148, "X  Export link", t->card_hi, t->accent2);
+        draw_pill(746, y + 148, "Y  Import link", t->card_hi, t->accent2);
+        gfx_text(318, y + 196, FONT_SMALL, "Link file: /switch/SaveHub/account.token", t->muted);
+        gfx_text(318, y + 222, FONT_SMALL, g_cfg.account_linked
+                     ? "Linked account: same username on every console."
+                     : "Copy account.token to another console to share this account.", t->muted);
     } else {
         gfx_text(440, y + 104, FONT_BODY, "Not connected", t->warn);
         gfx_text(318, y + 152, FONT_SMALL, "Cannot reach the SaveHub server. Check Settings -> Server URL.", t->muted);
         draw_pill(318, y + 184, "Y  Retry connection", t->card_hi, t->accent2);
     }
-    gfx_rrect(288, y + 260, 952, 84, 18, t->card);
-    gfx_text(318, y + 278, FONT_SMALL, "Server", t->muted);
-    gfx_text_ellipsis(318, y + 304, 880, FONT_SMALL, g_cfg.server, t->text);
+    gfx_rrect(288, y + 300, 952, 84, 18, t->card);
+    gfx_text(318, y + 318, FONT_SMALL, "Server", t->muted);
+    gfx_text_ellipsis(318, y + 344, 880, FONT_SMALL, g_cfg.server, t->text);
 }
 
 static void render_settings(void)
@@ -2334,6 +2430,8 @@ static void do_delete_community(void)
 static void do_logout(void)
 {
     g_cfg.token[0] = g_cfg.username[0] = g_cfg.display_name[0] = 0;
+    g_cfg.account_linked = 0;
+    unlink(SH_ACCOUNT_FILE);
     cfg_save();
     toast("Signed out.");
 }
@@ -2646,11 +2744,19 @@ static bool handle_content_input(u64 down)
             return true;
         case SC_PROFILE:
             if (down & HidNpadButton_A) profile_edit_username();
+            if (down & HidNpadButton_X) {
+                if (g_cfg.token[0]) profile_export_token();
+                else toast("Not connected to SaveHub.");
+            }
             if (down & HidNpadButton_Y) {
-                busy_draw("Connecting SaveHub profile...", 0, 0);
-                int rc = profile_ensure(false);
-                busy_done();
-                toast(rc == 0 ? "SaveHub profile connected." : "Cannot reach SaveHub server.");
+                if (g_cfg.token[0]) {
+                    profile_import_token(false);
+                } else {
+                    busy_draw("Connecting SaveHub profile...", 0, 0);
+                    int rc = profile_ensure(false);
+                    busy_done();
+                    toast(rc == 0 ? "SaveHub profile connected." : "Cannot reach SaveHub server.");
+                }
             }
             return true;
         case SC_SETTINGS:

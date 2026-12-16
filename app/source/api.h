@@ -64,6 +64,7 @@ int api_login(const char* username, const char* password, ApiAuthResult* out);
 int api_register(const char* username, const char* password, ApiAuthResult* out);
 int api_device_auth(const char* device_key, const char* display_name, ApiAuthResult* out);
 int api_update_me(const char* username, const char* display_name, ApiAuthResult* out);
+int api_get_me(ApiAuthResult* out);
 int api_upload_save(const char* zip_path, const char* meta_json, const char* sha_hex,
                     int* out_save_id, char* err, size_t err_cap);
 int api_rate(int save_id, int rating, char* err, size_t err_cap);

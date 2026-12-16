@@ -45,3 +45,4 @@
 - Switch 1 build: app/build_switch1.ps1 (PLATFORM=switch1, standard libnx) produces app/savehub_switch1.nro for Atmosphere/Switch 1.
 - Switch 1 crash fix attempt: remove double framebufferBegin in gfx_init; detailed ui_run boot logs.
 - Switch 1 crash hardening: NULL framebuffer guards in gfx primitives, gfx_begin NULL log, first-frame draw stage logs (draw_all bg/sidebar/screen). Desktop NRO updated.
+- Multi-console account linking: Profile shows X Export link / Y Import link; token file at /switch/SaveHub/account.token auto-imported at startup, validated via GET /api/v1/users/me. Linked accounts persist across console profiles; device_auth only when no valid token. Token TTL raised to 10 years. Switch 1 hardware confirmed working.

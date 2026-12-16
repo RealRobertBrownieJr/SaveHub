@@ -365,6 +365,30 @@ int api_update_me(const char* username, const char* display_name, ApiAuthResult*
     return 0;
 }
 
+int api_get_me(ApiAuthResult* out)
+{
+    if (!out) return -1;
+    memset(out, 0, sizeof *out);
+    char* resp = NULL;
+    int status = 0;
+    int rc = http_get("/api/v1/users/me", true, &resp, &status);
+    if (rc != 0) {
+        set_err(out->error, sizeof out->error, "network error: cannot reach server");
+        free(resp);
+        return -1;
+    }
+    if (status != 200) {
+        if (!get_err(resp, out->error, sizeof out->error))
+            set_err(out->error, sizeof out->error, status == 401 ? "account token is invalid or expired" : "could not read account");
+        free(resp);
+        return -1;
+    }
+    sh_json_get_str(resp, "username", out->username, sizeof out->username);
+    sh_json_get_str(resp, "display_name", out->display_name, sizeof out->display_name);
+    free(resp);
+    return out->username[0] ? 0 : -1;
+}
+
 int api_upload_save(const char* zip_path, const char* meta_json, const char* sha_hex,
                     int* out_save_id, char* err, size_t err_cap)
 {

@@ -11,6 +11,7 @@
 #define SH_STAGING   "sdmc:/switch/SaveHub/staging"
 #define SH_CACHE     "sdmc:/switch/SaveHub/cache"
 #define SH_CONFIG    "sdmc:/switch/SaveHub/config.json"
+#define SH_ACCOUNT_FILE "sdmc:/switch/SaveHub/account.token"
 #define SH_CP_BACKUPS "sdmc:/switch/Checkpoint/saves"
 
 #define SH_VERSION "0.1.0"
@@ -27,6 +28,7 @@ typedef struct {
     int theme;       /* 0 dark, 1 light */
     char sort_mode[16];
     int auto_delete_dl; /* delete archive from Downloads after restoring from it */
+    int account_linked; /* 1 = account token file / shared account across consoles */
 } ShConfig;
 
 extern ShConfig g_cfg;

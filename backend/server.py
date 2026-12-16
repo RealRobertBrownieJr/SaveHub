@@ -548,7 +548,7 @@ class App:
             os.makedirs(d, exist_ok=True)
         self.db = DB(os.path.join(self.data_dir, "savehub.db"))
         self.limiter = RateLimiter()
-        self.token_ttl = 60 * 60 * 24 * 30
+        self.token_ttl = 60 * 60 * 24 * 365 * 10
         self.storage = storage or make_storage(self.archives)
         # Normalize compatibility labels (older uploads were all tagged Switch 2).
         try:
