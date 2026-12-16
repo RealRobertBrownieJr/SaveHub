@@ -191,6 +191,18 @@ int api_fetch_games(const char* query, ApiGame* out, int max)
     return n;
 }
 
+int api_fetch_stats(int* saves_out)
+{
+    char* resp = NULL;
+    int status = 0;
+    if (http_get("/api/v1/stats", false, &resp, &status) != 0 || status != 200 || !resp) { free(resp); return -1; }
+    double d = 0;
+    int n = sh_json_get_num(resp, "saves", &d) ? (int)d : -1;
+    free(resp);
+    if (saves_out) *saves_out = n;
+    return n;
+}
+
 int api_fetch_saves(const char* title_id, const char* sort, const char* query, ApiSave* out, int max)
 {
     char qe[256] = "";

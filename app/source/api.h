@@ -57,6 +57,8 @@ int api_fetch_saves(const char* title_id, const char* sort, const char* query, A
 int api_fetch_feed(const char* type, ApiSave* out, int max);
 int api_fetch_save(int id, ApiSave* out);
 int api_fetch_game(const char* title_id, ApiGame* out);
+/* Returns approved community save count, or -1 on failure; also stores it in *saves_out if non-NULL. */
+int api_fetch_stats(int* saves_out);
 int api_login(const char* username, const char* password, ApiAuthResult* out);
 int api_register(const char* username, const char* password, ApiAuthResult* out);
 int api_device_auth(const char* device_key, const char* display_name, ApiAuthResult* out);

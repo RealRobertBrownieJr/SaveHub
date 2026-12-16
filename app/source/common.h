@@ -26,6 +26,7 @@ typedef struct {
     char device_key[80];
     int theme;       /* 0 dark, 1 light */
     char sort_mode[16];
+    int auto_delete_dl; /* delete archive from Downloads after restoring from it */
 } ShConfig;
 
 extern ShConfig g_cfg;

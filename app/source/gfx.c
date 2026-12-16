@@ -21,8 +21,10 @@ static bool g_has_fb = false;
 
 static int g_clip_x, g_clip_y, g_clip_w, g_clip_h;
 
+#define FONT_GLYPH_COUNT 217
+
 typedef struct {
-    stbtt_packedchar ch[96];
+    stbtt_packedchar ch[FONT_GLYPH_COUNT];
     uint8_t* bitmap;
     int atlas_w, atlas_h;
     float size;
@@ -76,11 +78,18 @@ int gfx_init(void)
             if (stbtt_InitFont(&info, ttf, stbtt_GetFontOffsetForIndex(ttf, 0))) {
                 int asc, desc, gap;
                 stbtt_GetFontVMetrics(&info, &asc, &desc, &gap);
+                uint32_t cps[FONT_GLYPH_COUNT];
+                int ci = 0;
+                for (uint32_t c = 32; c <= 126; c++) cps[ci++] = c;
+                for (uint32_t c = 160; c <= 255; c++) cps[ci++] = c;
+                for (uint32_t c = 0x2010; c <= 0x2027; c++) cps[ci++] = c;
+                cps[ci++] = 0x2122; /* trademark */
+                cps[ci++] = 0xFF65; /* halfwidth katakana middle dot */
                 g_fonts_ok = true;
                 for (int i = 0; i < FONT_COUNT; i++) {
                     Font* fo = &g_fonts[i];
-                    fo->atlas_w = (i == FONT_HERO) ? 1024 : 1024;
-                    fo->atlas_h = 1024;
+                    fo->atlas_w = 2048;
+                    fo->atlas_h = 2048;
                     fo->bitmap = (uint8_t*)calloc((size_t)(fo->atlas_w * fo->atlas_h), 1);
                     fo->size = kFontSizes[i];
                     stbtt_pack_context pc;
@@ -90,7 +99,14 @@ int gfx_init(void)
                         break;
                     }
                     stbtt_PackSetOversampling(&pc, 2, 2);
-                    if (!stbtt_PackFontRange(&pc, ttf, 0, fo->size, 32, 95, fo->ch)) g_fonts_ok = false;
+                    stbtt_pack_range range;
+                    memset(&range, 0, sizeof range);
+                    range.font_size = fo->size;
+                    range.first_unicode_codepoint_in_range = 0;
+                    range.array_of_unicode_codepoints = cps;
+                    range.num_chars = ci;
+                    range.chardata_for_range = fo->ch;
+                    if (!stbtt_PackFontRanges(&pc, ttf, 0, &range, 1)) g_fonts_ok = false;
                     stbtt_PackEnd(&pc);
                     float sc = stbtt_ScaleForPixelHeight(&info, fo->size);
                     fo->ascent = asc * sc;
@@ -232,15 +248,49 @@ int gfx_line_height(FontId font)
     return g_fonts[font].line_h;
 }
 
+/* Decode one UTF-8 code point and advance *pp. Invalid bytes yield 0xFFFD. */
+static int utf8_next(const unsigned char** pp)
+{
+    const unsigned char* p = *pp;
+    unsigned c = *p;
+    if (!c) return 0;
+    if (c < 0x80) { *pp = p + 1; return (int)c; }
+    int len, cp;
+    if ((c & 0xE0) == 0xC0) { len = 2; cp = c & 0x1F; }
+    else if ((c & 0xF0) == 0xE0) { len = 3; cp = c & 0x0F; }
+    else if ((c & 0xF8) == 0xF0) { len = 4; cp = c & 0x07; }
+    else { *pp = p + 1; return 0xFFFD; }
+    for (int i = 1; i < len; i++) {
+        if ((p[i] & 0xC0) != 0x80) { *pp = p + 1; return 0xFFFD; }
+        cp = (cp << 6) | (p[i] & 0x3F);
+    }
+    *pp = p + len;
+    return cp;
+}
+
+/* Map a Unicode code point to our packed glyph array index. Unsupported
+ * characters use '?' (index 31), never split a multi-byte sequence. */
+static int glyph_index_for_cp(int cp)
+{
+    if (cp == 0x00A0) cp = ' ';
+    if (cp >= 32 && cp <= 126) return cp - 32;
+    if (cp >= 160 && cp <= 255) return 95 + (cp - 160);
+    if (cp >= 0x2010 && cp <= 0x2027) return 191 + (cp - 0x2010);
+    if (cp == 0x2122) return 215;
+    if (cp == 0xFF65) return 216;
+    return 31; /* '?' */
+}
+
 int gfx_text_width(FontId font, const char* text)
 {
     if (!g_fonts_ok || (int)font >= FONT_COUNT || !text) return 0;
     Font* fo = &g_fonts[font];
     int w = 0;
-    for (const unsigned char* p = (const unsigned char*)text; *p; p++) {
-        int c = *p;
-        if (c < 32 || c > 126) c = '?';
-        stbtt_packedchar* pc = &fo->ch[c - 32];
+    const unsigned char* p = (const unsigned char*)text;
+    while (*p) {
+        int cp = utf8_next(&p);
+        if (!cp) break;
+        stbtt_packedchar* pc = &fo->ch[glyph_index_for_cp(cp)];
         w += (int)(pc->xadvance + 0.5f);
     }
     return w;
@@ -275,12 +325,14 @@ void gfx_text(int x, int y, FontId font, const char* text, uint32_t color)
     uint32_t base_a = (color >> 24) & 0xFF;
     float pen_x = (float)x;
     float baseline = (float)y + fo->ascent;
-    for (const unsigned char* p = (const unsigned char*)text; *p; p++) {
-        int c = *p;
-        if (c < 32 || c > 126) c = '?';
+    const unsigned char* p = (const unsigned char*)text;
+    while (*p) {
+        int cp = utf8_next(&p);
+        if (!cp) break;
+        int gi = glyph_index_for_cp(cp);
         stbtt_aligned_quad q;
         float px = pen_x;
-        stbtt_GetPackedQuad(fo->ch, fo->atlas_w, fo->atlas_h, c - 32, &px, &baseline, &q, 1);
+        stbtt_GetPackedQuad(fo->ch, fo->atlas_w, fo->atlas_h, gi, &px, &baseline, &q, 1);
         pen_x = px;
         int x0 = (int)floorf(q.x0), y0 = (int)floorf(q.y0);
         int x1 = (int)ceilf(q.x1), y1 = (int)ceilf(q.y1);
@@ -377,6 +429,8 @@ int gfx_text_ellipsis(int x, int y, int max_w, FontId font, const char* text, ui
     sh_strcpy(buf, sizeof buf, text);
     size_t n = strlen(buf);
     while (n > 1) {
+        n--;
+        while (n > 0 && (((unsigned char)buf[n] & 0xC0) == 0x80)) n--;
         buf[n] = 0;
         char test[520];
         snprintf(test, sizeof test, "%s...", buf);
@@ -384,7 +438,6 @@ int gfx_text_ellipsis(int x, int y, int max_w, FontId font, const char* text, ui
             gfx_text(x, y, font, test, color);
             return gfx_text_width(font, test);
         }
-        n--;
     }
     return 0;
 }

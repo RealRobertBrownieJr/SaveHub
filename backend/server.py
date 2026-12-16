@@ -187,8 +187,25 @@ def normalize_tags(tags) -> list[str]:
     return out[:12]
 
 
+# Executable / archive file types that should never be inside a save archive.
+BLOCKED_EXTS = {
+    ".exe", ".dll", ".com", ".sys", ".drv", ".ocx", ".cpl", ".scr", ".msi", ".msp",
+    ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".lnk", ".reg",
+    ".elf", ".so", ".dylib", ".jar", ".apk", ".appimage", ".deb", ".rpm", ".dmg",
+    ".nro", ".nso", ".nsp", ".xci", ".nca", ".ncz", ".nsz", ".kip", ".npdm", ".pfs0",
+    ".sh", ".bash", ".py", ".pl", ".rb",
+    ".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz",
+}
+# Signatures of known executables / nested archives.
+BLOCKED_MAGICS = (b"NRO0", b"NSO0", b"PFS0", b"HFS0", b"HEAD", b"PK\x03\x04", b"\x7fELF", b"MZ")
+
+
 def validate_zip(path: str) -> dict:
-    """Validate untrusted zip. Returns stats or raises ValueError."""
+    """Validate untrusted zip. Returns stats or raises ValueError.
+
+    Only save-like archives are accepted: zip-slip/symlink/encryption checks,
+    size/entry caps, blocked executable/archive extensions and magic headers.
+    """
     try:
         zf = zipfile.ZipFile(path)
     except (zipfile.BadZipFile, OSError) as exc:
@@ -228,6 +245,16 @@ def validate_zip(path: str) -> dict:
                 raise ValueError("archive expands beyond size limit")
             if not name.endswith("/"):
                 files += 1
+                ext = os.path.splitext(parts[-1])[1].lower() if parts else ""
+                if ext in BLOCKED_EXTS:
+                    raise ValueError(f"executable/archive entry rejected: {name}")
+                try:
+                    with zf.open(info) as fh:
+                        head = fh.read(8)
+                except Exception as exc:
+                    raise ValueError(f"cannot read archive entry {name}: {exc}") from exc
+                if any(head.startswith(m) for m in BLOCKED_MAGICS):
+                    raise ValueError(f"malicious file signature rejected: {name}")
         if files == 0:
             raise ValueError("archive contains no files")
         return {"unpacked_size": total, "file_count": files}
@@ -718,6 +745,17 @@ class Handler(BaseHTTPRequestHandler):
         # ---- health / meta ----
         if method == "GET" and path == "/api/v1/health":
             self.send_json(200, {"ok": True, "service": "savehub", "version": API_VERSION, "time": now()})
+            return
+        if method == "GET" and path == "/api/v1/stats":
+            saves = app.db.one("SELECT COUNT(*) AS c FROM saves WHERE status='approved'")["c"]
+            games = app.db.one(
+                "SELECT COUNT(*) AS c FROM games WHERE EXISTS "
+                "(SELECT 1 FROM saves s WHERE s.game_title_id=games.title_id AND s.status='approved')"
+            )["c"]
+            downloads = app.db.one(
+                "SELECT COALESCE(SUM(download_count),0) AS d FROM saves WHERE status='approved'"
+            )["d"]
+            self.send_json(200, {"saves": saves, "games": games, "downloads": downloads})
             return
         if method == "GET" and path == "/api/v1/meta":
             self.send_json(200, {

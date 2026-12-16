@@ -18,10 +18,10 @@ INCLUDES	:=	include
 ROMFS		:=	romfs
 
 APP_TITLE	:=	SaveHub
-APP_AUTHOR	:=	Tester
+APP_AUTHOR	:=	RobertBrownieJr
 APP_VERSION	:=	0.1.0
 APP_TITLEID	:=	0100000000005348
-NO_ICON		:=	1
+APP_ICON	:=	$(CURDIR)/icon.jpg
 
 ARCH	:=	$(SWITCH2_CPU) -mtp=soft -fPIE
 

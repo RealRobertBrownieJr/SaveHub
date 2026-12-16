@@ -55,6 +55,7 @@ static int pack_walk(zipFile zf, const char* root, const char* sub, ZipStats* st
     int rc = 0;
     while (rc == 0 && (e = readdir(d)) != NULL) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (depth == 0 && !strcmp(e->d_name, "meta.json")) continue;
         if (st->file_count >= ZIP_MAX_ENTRIES) { zip_err(st, "too many files"); rc = -1; break; }
         char rel[512], abs[768];
         if (sub[0]) snprintf(rel, sizeof rel, "%s/%s", sub, e->d_name);

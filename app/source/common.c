@@ -42,6 +42,7 @@ void cfg_load(void)
     sh_json_get_str(buf, "sort_mode", g_cfg.sort_mode, sizeof g_cfg.sort_mode);
     double d;
     if (sh_json_get_num(buf, "theme", &d)) g_cfg.theme = (int)d;
+    if (sh_json_get_num(buf, "auto_delete_downloads", &d)) g_cfg.auto_delete_dl = d ? 1 : 0;
 }
 
 int cfg_save(void)
@@ -61,8 +62,8 @@ int cfg_save(void)
     fprintf(f, "{\n  \"server\": \"%s\",\n  \"token\": \"%s\",\n  \"username\": \"%s\",\n"
                "  \"display_name\": \"%s\",\n  \"profile_uid\": \"%s\",\n  \"profile_name\": \"%s\",\n"
                "  \"profile_keys\": \"%s\",\n  \"device_key\": \"%s\",\n"
-               "  \"theme\": %d,\n  \"sort_mode\": \"%s\"\n}\n",
-            es, et, eu, ed, epu, epn, epk, edk, g_cfg.theme, g_cfg.sort_mode);
+               "  \"theme\": %d,\n  \"sort_mode\": \"%s\",\n  \"auto_delete_downloads\": %d\n}\n",
+            es, et, eu, ed, epu, epn, epk, edk, g_cfg.theme, g_cfg.sort_mode, g_cfg.auto_delete_dl ? 1 : 0);
     fclose(f);
     return 0;
 }

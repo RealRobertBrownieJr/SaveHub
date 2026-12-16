@@ -8,6 +8,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <errno.h>
+#include <ctype.h>
+#include <zlib.h>
 
 #define SAVE_DEV "save"
 
@@ -38,8 +40,79 @@ static void sanitize_utf8(const char* in, char* out, size_t out_sz)
     out[o] = 0;
 }
 
+/* Newer NACP format (TitlesDataFormat == 1, offset 0x3215) stores all 32
+ * language entries as a raw DEFLATE blob at the start of the NACP. */
+static int g_nacp_dumps = 0;
+
+static bool compressed_nacp_name(NacpStruct* n, char* out, size_t cap)
+{
+    const unsigned char* raw = (const unsigned char*)n;
+    if (raw[0x3215] != 1) return false;
+    unsigned csize = (unsigned)raw[0] | ((unsigned)raw[1] << 8);
+    if (csize == 0 || 2u + csize > 0x3000u) {
+        sh_log("nacp: bad compressed size %u flag=%u", csize, raw[0x3215]);
+        return false;
+    }
+    static NacpLanguageEntry entries[32];
+    memset(entries, 0, sizeof entries);
+    z_stream zs;
+    memset(&zs, 0, sizeof zs);
+    if (inflateInit2(&zs, -15) != Z_OK) return false;
+    zs.next_in = (Bytef*)(raw + 2);
+    zs.avail_in = csize;
+    zs.next_out = (Bytef*)entries;
+    zs.avail_out = sizeof entries;
+    int ret = inflate(&zs, Z_FINISH);
+    inflateEnd(&zs);
+    if (ret != Z_STREAM_END && ret != Z_OK && ret != Z_BUF_ERROR) {
+        sh_log("nacp: inflate failed ret=%d csize=%u", ret, csize);
+        if (g_nacp_dumps < 3) {
+            g_nacp_dumps++;
+            char dp[600];
+            snprintf(dp, sizeof dp, SH_ROOT "/nacp_fail_%d.bin", g_nacp_dumps);
+            FILE* f = fopen(dp, "wb");
+            if (f) { fwrite(raw, 1, 0x4000, f); fclose(f); }
+        }
+        return false;
+    }
+    char rn[0x201];
+    for (int i = 0; i < 32; i++) {
+        if (!entries[i].name[0]) continue;
+        memcpy(rn, entries[i].name, 0x200);
+        rn[0x200] = 0;
+        sanitize_utf8(rn, out, cap);
+        if (out[0]) return true;
+    }
+    return false;
+}
+
+/* Switch 2 titles are refused by the old nsGetApplicationControlData (0x5010);
+ * the newer call with flag1=1 answers for them. Fall back through all sources. */
+bool savefs_control_data(u64 id, NsApplicationControlData* out, u64* actual_out)
+{
+    memset(out, 0, sizeof *out);
+    u64 actual = 0;
+    u32 unk = 0;
+    Result rc = nsGetApplicationControlData2(NsApplicationControlSource_Storage, id, out,
+                                             sizeof(NsApplicationControlData), 1, 0, &actual, &unk);
+    if (R_FAILED(rc)) {
+        actual = 0;
+        rc = nsGetApplicationControlData(NsApplicationControlSource_Storage, id, out,
+                                         sizeof(NsApplicationControlData), &actual);
+    }
+    if (R_FAILED(rc)) {
+        actual = 0;
+        rc = nsGetApplicationControlData2(NsApplicationControlSource_CacheOnly, id, out,
+                                          sizeof(NsApplicationControlData), 1, 0, &actual, &unk);
+    }
+    if (R_FAILED(rc)) return false;
+    if (actual_out) *actual_out = actual;
+    return true;
+}
+
 static const char* pick_name(NacpStruct* n)
 {
+    if (((const unsigned char*)n)[0x3215] == 1) return "";
     NacpLanguageEntry* le = NULL;
     if (R_SUCCEEDED(nacpGetLanguageEntry(n, &le)) && le && le->name[0]) return le->name;
     for (int i = 0; i < 16; i++) if (n->lang_data.lang[i].name[0]) return n->lang_data.lang[i].name;
@@ -97,12 +170,134 @@ SaveSlot savefs_find_save(uint64_t app_id, const AccountUid* uid)
     return out;
 }
 
+static bool is_classics_title(const char* name)
+{
+    if (!name || !name[0]) return false;
+    char lower[160];
+    size_t n = strlen(name);
+    if (n >= sizeof lower) n = sizeof lower - 1;
+    for (size_t i = 0; i < n; i++) lower[i] = (char)tolower((unsigned char)name[i]);
+    lower[n] = 0;
+    return strstr(lower, "nintendo classics") != NULL || strstr(lower, "nintendo classic") != NULL;
+}
+
+static int cmp_title_alpha(const void* a, const void* b)
+{
+    const TitleEntry* x = (const TitleEntry*)a;
+    const TitleEntry* y = (const TitleEntry*)b;
+    return strcasecmp(x->name, y->name);
+}
+
+static void nx2flow_trim_line(char* s)
+{
+    size_t n = strlen(s);
+    while (n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r' || s[n - 1] == ' ' || s[n - 1] == '\t')) s[--n] = 0;
+}
+
+/* Merge /nx2-flow/games/<dir>/info.txt names into the title list. This both
+ * fills in names NACP failed to provide and adds LayeredFS-only games that may
+ * not appear in nsListApplicationRecord. */
+static void nx2flow_merge_games(TitleEntry* out, int* count, int max)
+{
+    DIR* d = opendir("sdmc:/nx2-flow/games");
+    if (!d) return;
+    struct dirent* e;
+    while ((e = readdir(d)) != NULL && *count < max) {
+        if (e->d_name[0] == '.') continue;
+        char ipath[700];
+        snprintf(ipath, sizeof ipath, "sdmc:/nx2-flow/games/%s/info.txt", e->d_name);
+        FILE* f = fopen(ipath, "rb");
+        if (!f) continue;
+        char tid[24] = "", title[300] = "", ver[96] = "";
+        char line[768];
+        while (fgets(line, sizeof line, f)) {
+            nx2flow_trim_line(line);
+            if (!strncmp(line, "title_id=", 9)) sh_strcpy(tid, sizeof tid, line + 9);
+            else if (!strncmp(line, "title=", 6)) sh_strcpy(title, sizeof title, line + 6);
+            else if (!strncmp(line, "version=", 8)) sh_strcpy(ver, sizeof ver, line + 8);
+        }
+        fclose(f);
+        if (strlen(tid) != 16) continue;
+        bool hexok = true;
+        for (int i = 0; i < 16; i++) {
+            char c = (char)tolower((unsigned char)tid[i]);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) { hexok = false; break; }
+            tid[i] = c;
+        }
+        if (!hexok || !title[0]) continue;
+        char nm[300];
+        sanitize_utf8(title, nm, sizeof nm);
+        if (!nm[0]) continue;
+        char vv[96] = "";
+        if (ver[0]) sanitize_utf8(ver, vv, sizeof vv);
+        int found = -1;
+        for (int i = 0; i < *count; i++) if (!strcmp(out[i].id, tid)) { found = i; break; }
+        if (found >= 0) {
+            sh_strcpy(out[found].name, sizeof out[found].name, nm);
+            if (!out[found].version[0] && vv[0]) sh_strcpy(out[found].version, sizeof out[found].version, vv);
+        } else {
+            TitleEntry* t = &out[*count];
+            memset(t, 0, sizeof *t);
+            sh_strcpy(t->id, sizeof t->id, tid);
+            sh_strcpy(t->name, sizeof t->name, nm);
+            sh_strcpy(t->version, sizeof t->version, vv);
+            SaveSlot sl = savefs_find_save(strtoull(tid, NULL, 16), NULL);
+            t->has_save = sl.valid;
+            t->save_size = sl.valid ? sl.size : 0;
+            (*count)++;
+        }
+    }
+    closedir(d);
+}
+
+static bool lookup_title_info(u64 id, char* name, size_t name_cap, char* ver, size_t ver_cap)
+{
+    if (!g_acd) g_acd = (NsApplicationControlData*)malloc(sizeof(NsApplicationControlData));
+    if (!g_acd) return false;
+    if (!savefs_control_data(id, g_acd, NULL)) {
+        sh_log("title %016llx: control data failed", (unsigned long long)id);
+        return false;
+    }
+    name[0] = 0;
+    if (!compressed_nacp_name(&g_acd->nacp, name, name_cap)) {
+        sanitize_utf8(pick_name(&g_acd->nacp), name, name_cap);
+    }
+    if (ver && ver_cap) {
+        ver[0] = 0;
+        sanitize_utf8(g_acd->nacp.display_version, ver, ver_cap);
+    }
+    return name[0] != 0;
+}
+
+static void add_title_if_new(TitleEntry* out, int* count, int max, u64 id)
+{
+    if (id == 0 || *count >= max) return;
+    for (int i = 0; i < *count; i++) {
+        if (strtoull(out[i].id, NULL, 16) == id) return;
+    }
+    char nm[512] = "", ver[32] = "";
+    if (!lookup_title_info(id, nm, sizeof nm, ver, sizeof ver)) {
+        sh_log("title %016llx: no name", (unsigned long long)id);
+        return;
+    }
+    TitleEntry* t = &out[*count];
+    memset(t, 0, sizeof *t);
+    snprintf(t->id, sizeof t->id, "%016llx", (unsigned long long)id);
+    sh_strcpy(t->name, sizeof t->name, nm);
+    sh_strcpy(t->version, sizeof t->version, ver);
+    SaveSlot sl = savefs_find_save(id, NULL);
+    t->has_save = sl.valid;
+    t->save_size = sl.valid ? sl.size : 0;
+    (*count)++;
+}
+
 int savefs_titles(TitleEntry* out, int max)
 {
     if (!g_acd) g_acd = (NsApplicationControlData*)malloc(sizeof(NsApplicationControlData));
     if (!g_acd) return -1;
     static NsApplicationRecord recs[64];
     int count = 0;
+    int rec_count = 0;
     s32 offset = 0;
     for (;;) {
         s32 got = 0;
@@ -111,25 +306,36 @@ int savefs_titles(TitleEntry* out, int max)
         for (s32 i = 0; i < got && count < max; i++) {
             u64 id = recs[i].application_id;
             if (id == 0) continue;
-            u64 actual = 0;
-            rc = nsGetApplicationControlData(NsApplicationControlSource_Storage, id, g_acd, sizeof(NsApplicationControlData), &actual);
-            if (R_FAILED(rc)) continue;
-            char nm[512] = "";
-            sanitize_utf8(pick_name(&g_acd->nacp), nm, sizeof nm);
-            if (!nm[0]) continue;
-            TitleEntry* t = &out[count];
-            memset(t, 0, sizeof *t);
-            snprintf(t->id, sizeof t->id, "%016llx", (unsigned long long)id);
-            sh_strcpy(t->name, sizeof t->name, nm);
-            sanitize_utf8(g_acd->nacp.display_version, t->version, sizeof t->version);
-            SaveSlot sl = savefs_find_save(id, NULL);
-            t->has_save = sl.valid;
-            t->save_size = sl.valid ? sl.size : 0;
-            count++;
+            rec_count++;
+            add_title_if_new(out, &count, max, id);
         }
         offset += got;
         if (got < 64) break;
     }
+    /* Checkpoint-style: any title that owns save data on this console is also
+     * listed, even when it is missing from nsListApplicationRecord (virtual
+     * game cards, recently deleted games, etc.). */
+    static FsSaveDataInfo sinfos[512];
+    int sn = read_all_infos(sinfos, 512);
+    int save_added = 0;
+    for (int i = 0; i < sn && count < max; i++) {
+        const FsSaveDataInfo* s = &sinfos[i];
+        if (s->application_id == 0) continue;
+        if (s->save_data_type == FsSaveDataType_System) continue;
+        uint64_t before = (uint64_t)count;
+        add_title_if_new(out, &count, max, s->application_id);
+        if ((uint64_t)count > before) save_added++;
+    }
+    nx2flow_merge_games(out, &count, max);
+    int w = 0;
+    for (int i = 0; i < count; i++) {
+        if (!out[i].name[0] || is_classics_title(out[i].name)) continue;
+        if (w != i) out[w] = out[i];
+        w++;
+    }
+    count = w;
+    if (count > 1) qsort(out, (size_t)count, sizeof(TitleEntry), cmp_title_alpha);
+    sh_log("titles: recs=%d save_only=%d final=%d", rec_count, save_added, count);
     return count;
 }
 
@@ -250,6 +456,7 @@ static int copy_in_rec(const char* src_dir, const char* dst_dir, SaveProgressFn 
     int rc = 0;
     while (rc == 0 && (e = readdir(d)) != NULL) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (depth == 0 && !strcmp(e->d_name, "meta.json")) continue;
         char sp[600], dp[600];
         snprintf(sp, sizeof sp, "%s/%s", src_dir, e->d_name);
         snprintf(dp, sizeof dp, "%s/%s", dst_dir, e->d_name);
@@ -305,6 +512,7 @@ static int verify_rec(const char* backup_dir, const char* save_dir, int* mismatc
     int rc = 0;
     while (rc == 0 && (e = readdir(d)) != NULL) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (depth == 0 && !strcmp(e->d_name, "meta.json")) continue;
         char bp[600], sp[600];
         snprintf(bp, sizeof bp, "%s/%s", backup_dir, e->d_name);
         snprintf(sp, sizeof sp, "%s/%s", save_dir, e->d_name);
@@ -360,4 +568,84 @@ uint64_t savefs_dir_size(const char* dir, int* file_count)
     closedir(d);
     if (file_count) *file_count = files;
     return total;
+}
+
+static bool nx2flow_dir_has_files(const char* dir)
+{
+    if (!sh_dir_exists(dir)) return false;
+    int files = 0;
+    savefs_dir_size(dir, &files);
+    return files > 0;
+}
+
+int savefs_nx2flow_path(uint64_t app_id, const AccountUid* uid, char* out, size_t cap)
+{
+    char base[80], p[600];
+    snprintf(base, sizeof base, "sdmc:/nx2-flow/%016llx", (unsigned long long)app_id);
+    if (uid) {
+        /* nx2-flow names profile save dirs as uid[1] followed by uid[0]. */
+        snprintf(p, sizeof p, "%s/lfs-save/%016llx%016llx", base,
+                 (unsigned long long)uid->uid[1], (unsigned long long)uid->uid[0]);
+        if (nx2flow_dir_has_files(p)) {
+            sh_strcpy(out, cap, p);
+            return 0;
+        }
+    }
+    char lfs[600];
+    snprintf(lfs, sizeof lfs, "%s/lfs-save", base);
+    DIR* d = opendir(lfs);
+    if (d) {
+        struct dirent* e;
+        while ((e = readdir(d)) != NULL) {
+            if (e->d_name[0] == '.') continue;
+            snprintf(p, sizeof p, "%s/%s", lfs, e->d_name);
+            if (nx2flow_dir_has_files(p)) {
+                sh_strcpy(out, cap, p);
+                closedir(d);
+                return 0;
+            }
+        }
+        closedir(d);
+    }
+    snprintf(p, sizeof p, "%s/save", base);
+    if (nx2flow_dir_has_files(p)) {
+        sh_strcpy(out, cap, p);
+        return 0;
+    }
+    return -1;
+}
+
+int savefs_nx2flow_backup(uint64_t app_id, const AccountUid* uid, const char* dest_dir, SaveProgressFn fn)
+{
+    char src[600];
+    if (savefs_nx2flow_path(app_id, uid, src, sizeof src) != 0) return -2;
+    if (sh_mkdir_p(dest_dir) != 0) return -1;
+    uint64_t total = savefs_dir_size(src, NULL);
+    uint64_t cur = 0;
+    int rc = copy_out_rec(src, dest_dir, fn, &cur, total, 0);
+    return rc == 0 ? 0 : -3;
+}
+
+int savefs_nx2flow_restore(uint64_t app_id, const AccountUid* uid, const char* backup_dir, SaveProgressFn fn)
+{
+    char dst[600];
+    if (savefs_nx2flow_path(app_id, uid, dst, sizeof dst) != 0) return -2;
+    uint64_t total = savefs_dir_size(backup_dir, NULL);
+    uint64_t cur = 0;
+    int rc = copy_in_rec(backup_dir, dst, fn, &cur, total, 0);
+    return rc == 0 ? 0 : -3;
+}
+
+int savefs_nx2flow_verify(uint64_t app_id, const AccountUid* uid, const char* backup_dir, int* mismatch_count, SaveProgressFn fn)
+{
+    if (mismatch_count) *mismatch_count = 0;
+    char dst[600];
+    if (savefs_nx2flow_path(app_id, uid, dst, sizeof dst) != 0) return -2;
+    uint64_t total = savefs_dir_size(backup_dir, NULL);
+    uint64_t cur = 0;
+    int mism = 0;
+    int rc = verify_rec(backup_dir, dst, &mism, fn, &cur, total, 0);
+    if (mismatch_count) *mismatch_count = mism;
+    if (rc != 0) return -1;
+    return mism == 0 ? 0 : 1;
 }
