@@ -42,7 +42,7 @@ APP_VERSION	:=	0.1.0
 APP_TITLEID	:=	0100000000005348
 APP_ICON	:=	$(CURDIR)/icon.jpg
 
-CFLAGS	:=	-g -Wall -O2 -ffunction-sections -fdata-sections \
+CFLAGS	:=	-g -Wall -O2 -ffunction-sections -fdata-sections -ffile-prefix-map=$(TOPDIR)=. \
 			$(ARCH) $(DEFINES)
 
 CFLAGS	+=	$(INCLUDE) $(PLAT_DEFS)
