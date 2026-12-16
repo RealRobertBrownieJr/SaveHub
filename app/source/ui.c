@@ -2752,11 +2752,15 @@ int ui_init(void)
 
 int ui_run(void)
 {
+    sh_log("ui_run pad init");
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     padInitializeDefault(&g_pad);
+    sh_log("ui_run pad ok");
     /* Draw first frame before any network work so startup never shows a blank screen. */
     gfx_begin();
+    sh_log("ui_run fb acquired");
     draw_all();
+    sh_log("ui_run draw ok");
     gfx_end();
     sh_log("ui_run first frame drawn");
     if (g.profile_count > 0) {

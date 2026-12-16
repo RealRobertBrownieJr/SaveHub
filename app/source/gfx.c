@@ -63,7 +63,7 @@ int gfx_init(void)
     NWindow* win = nwindowGetDefault();
     if (R_FAILED(framebufferCreate(&g_fbobj, win, SCREEN_W, SCREEN_H, PIXEL_FORMAT_RGBA_8888, 2))) return -1;
     framebufferMakeLinear(&g_fbobj);
-    g_fb = (uint32_t*)framebufferBegin(&g_fbobj, NULL);
+    g_fb = NULL;
     g_has_fb = false;
 
     /* bake font atlases from romfs */
