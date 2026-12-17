@@ -17,6 +17,13 @@ typedef struct {
     int w, h;
 } Image;
 
+typedef struct {
+    Image* frames;
+    int* delays; /* ms per frame */
+    int count;
+    uint8_t* data; /* backing buffer for all frames */
+} Gif;
+
 int  gfx_init(void);
 void gfx_exit(void);
 uint32_t* gfx_begin(void);
@@ -39,6 +46,8 @@ int  gfx_text_ellipsis(int x, int y, int max_w, FontId font, const char* text, u
 bool gfx_image_load_file(const char* path, Image* out);
 bool gfx_image_load_mem(const uint8_t* data, int len, Image* out, int target_size);
 void gfx_image_free(Image* img);
+bool gfx_gif_load_file(const char* path, Gif* out);
+void gfx_gif_free(Gif* gif);
 void gfx_image_draw(const Image* img, int x, int y, int w, int h);
 void gfx_image_draw_round(const Image* img, int x, int y, int w, int h, int radius);
 void gfx_cover(const Image* img, int x, int y, int w, int h, int radius);

@@ -8,6 +8,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_JPEG
 #define STBI_ONLY_PNG
+#define STBI_ONLY_GIF
 #define STBI_NO_STDIO
 #include "stb_image.h"
 
@@ -503,6 +504,62 @@ bool gfx_image_load_mem(const uint8_t* data, int len, Image* out, int target_siz
 void gfx_image_free(Image* img)
 {
     if (img && img->px) { free(img->px); img->px = NULL; img->w = img->h = 0; }
+}
+
+bool gfx_gif_load_file(const char* path, Gif* out)
+{
+    if (!out) return false;
+    memset(out, 0, sizeof *out);
+    FILE* f = fopen(path, "rb");
+    if (!f) return false;
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz <= 0 || sz > 8 * 1024 * 1024) { fclose(f); return false; }
+    uint8_t* buf = (uint8_t*)malloc((size_t)sz);
+    if (!buf) { fclose(f); return false; }
+    if (fread(buf, 1, (size_t)sz, f) != (size_t)sz) { free(buf); fclose(f); return false; }
+    fclose(f);
+
+    int w = 0, h = 0, z = 0, comp = 0;
+    int* delays = NULL;
+    unsigned char* px = stbi_load_gif_from_memory(buf, (int)sz, &delays, &w, &h, &z, &comp, 4);
+    free(buf);
+    if (!px || w <= 0 || h <= 0 || z <= 0) {
+        if (px) stbi_image_free(px);
+        free(delays);
+        return false;
+    }
+    out->frames = (Image*)calloc((size_t)z, sizeof(Image));
+    out->delays = (int*)calloc((size_t)z, sizeof(int));
+    if (!out->frames || !out->delays) {
+        stbi_image_free(px);
+        free(delays);
+        free(out->frames);
+        free(out->delays);
+        memset(out, 0, sizeof *out);
+        return false;
+    }
+    out->data = px;
+    out->count = z;
+    size_t stride = (size_t)w * (size_t)h * 4;
+    for (int i = 0; i < z; i++) {
+        out->frames[i].px = px + (size_t)i * stride;
+        out->frames[i].w = w;
+        out->frames[i].h = h;
+        out->delays[i] = (delays && delays[i] > 0) ? delays[i] : 80;
+    }
+    free(delays);
+    return true;
+}
+
+void gfx_gif_free(Gif* gif)
+{
+    if (!gif) return;
+    free(gif->frames);
+    free(gif->delays);
+    if (gif->data) stbi_image_free(gif->data);
+    memset(gif, 0, sizeof *gif);
 }
 
 void gfx_image_draw(const Image* img, int x, int y, int w, int h)

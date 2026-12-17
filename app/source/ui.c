@@ -111,6 +111,11 @@ typedef struct {
     char busy_label[160];
     uint64_t prog_cur, prog_total;
 
+    /* hidden home-screen overlay */
+    bool egg_active;
+    Gif egg_gif;
+    uint64_t egg_start_ms;
+
     /* confirm modal */
     bool confirm_active;
     char confirm_msg[300];
@@ -221,6 +226,85 @@ static void busy_draw(const char* label, uint64_t cur, uint64_t total)
     gfx_begin();
     draw_all();
     gfx_end();
+}
+
+static uint64_t ui_now_ms(void)
+{
+    uint64_t f = armGetSystemTickFreq();
+    uint64_t t = armGetSystemTick();
+    if (!f) return 0;
+    uint64_t s = t / f;
+    uint64_t r = t - s * f;
+    return s * 1000 + (r * 1000) / f;
+}
+
+static void egg_open(void)
+{
+    if (!gfx_gif_load_file("romfs:/doro.gif", &g.egg_gif)) {
+        sh_log("easter egg gif load failed");
+        return;
+    }
+    g.egg_active = true;
+    g.egg_start_ms = ui_now_ms();
+    sh_log("easter egg opened frames=%d", g.egg_gif.count);
+}
+
+static void egg_close(void)
+{
+    g.egg_active = false;
+    gfx_gif_free(&g.egg_gif);
+}
+
+static bool konami_feed(u64 down)
+{
+    static const u64 seq[10] = {
+        HidNpadButton_Up, HidNpadButton_Up,
+        HidNpadButton_Down, HidNpadButton_Down,
+        HidNpadButton_Left, HidNpadButton_Right,
+        HidNpadButton_Left, HidNpadButton_Right,
+        HidNpadButton_B, HidNpadButton_A
+    };
+    static int idx = 0;
+    u64 relevant = HidNpadButton_Up | HidNpadButton_Down | HidNpadButton_Left |
+                   HidNpadButton_Right | HidNpadButton_B | HidNpadButton_A;
+    if (!(down & relevant)) return false;
+    if (down & seq[idx]) {
+        idx++;
+        if (idx >= 10) { idx = 0; return true; }
+        return false;
+    }
+    idx = (down & seq[0]) ? 1 : 0;
+    return false;
+}
+
+static void draw_egg(void)
+{
+    const Theme* t = &g.th;
+    gfx_fill(0, 0, SCREEN_W, SCREEN_H, RGBA(0, 0, 0, 180));
+    int cw = 840, ch = 640, cx = (SCREEN_W - cw) / 2, cy = (SCREEN_H - ch) / 2;
+    gfx_rrect(cx, cy, cw, ch, 24, t->card);
+    if (g.egg_gif.count > 0 && g.egg_gif.frames) {
+        uint64_t elapsed = ui_now_ms() - g.egg_start_ms;
+        int total = 0;
+        for (int i = 0; i < g.egg_gif.count; i++) total += g.egg_gif.delays[i];
+        if (total <= 0) total = 1;
+        int off = (int)(elapsed % (uint64_t)total);
+        int acc = 0, frame = 0;
+        for (int i = 0; i < g.egg_gif.count; i++) {
+            if (off < acc + g.egg_gif.delays[i]) { frame = i; break; }
+            acc += g.egg_gif.delays[i];
+        }
+        if (frame < 0) frame = 0;
+        if (frame >= g.egg_gif.count) frame = g.egg_gif.count - 1;
+        const Image* fr = &g.egg_gif.frames[frame];
+        int iw = 800, ih = fr->w > 0 ? iw * fr->h / fr->w : 480;
+        int ix = (SCREEN_W - iw) / 2;
+        int iy = cy + 24;
+        gfx_image_draw(fr, ix, iy, iw, ih);
+        const char* hint = "B  Close";
+        int tw = gfx_text_width(FONT_BODY, hint);
+        gfx_text((SCREEN_W - tw) / 2, cy + ch - 48, FONT_BODY, hint, t->muted);
+    }
 }
 
 static void busy_done(void) { g.busy = false; }
@@ -1803,6 +1887,7 @@ static void draw_all(void)
     draw_confirm_modal();
     draw_toast();
     draw_busy_overlay();
+    if (g.egg_active) draw_egg();
 }
 
 /* ------------------------------------------------------------------------- */
@@ -2893,6 +2978,21 @@ int ui_run(void)
         (void)held;
         if (down & HidNpadButton_Plus) break;
 
+        if (g.egg_active) {
+            if (down & HidNpadButton_B) egg_close();
+            gfx_begin();
+            draw_all();
+            gfx_end();
+            continue;
+        }
+        if (g.screen == SC_HOME && !g.nav_focus && !g.confirm_active && !g.busy && konami_feed(down)) {
+            egg_open();
+            gfx_begin();
+            draw_all();
+            gfx_end();
+            continue;
+        }
+
         if (g.busy) { /* should not happen: input ignored while busy */ }
         if (g.confirm_active) {
             if (down & HidNpadButton_A) {
@@ -2939,6 +3039,7 @@ int ui_run(void)
 
 void ui_shutdown(void)
 {
+    gfx_gif_free(&g.egg_gif);
     for (int i = 0; i < g.title_count && i < 200; i++) gfx_image_free(&g.title_icons[i]);
     for (int i = 0; i < API_MAX_GAMES; i++) gfx_image_free(&g.game_icons[i]);
     gfx_image_free(&g.avatar);

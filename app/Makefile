@@ -38,7 +38,7 @@ ROMFS		:=	romfs
 
 APP_TITLE	:=	SaveHub
 APP_AUTHOR	:=	RobertBrownieJr
-APP_VERSION	:=	0.1.0
+APP_VERSION	:=	0.1.1
 APP_TITLEID	:=	0100000000005348
 APP_ICON	:=	$(CURDIR)/icon.jpg
 
