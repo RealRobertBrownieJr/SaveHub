@@ -8,55 +8,69 @@
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
   body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: #0b1018; color: #e6edf7; }
-  main { max-width: 860px; margin: 0 auto; padding: 28px 18px 60px; }
+  main { max-width: 960px; margin: 0 auto; padding: 28px 18px 60px; }
+  header.head { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
+  .logo { width: 56px; height: 56px; border-radius: 14px; object-fit: cover; background: #243149; flex: none; }
   h1 { margin: 0 0 4px; font-size: 28px; }
-  p.sub { margin: 0 0 22px; color: #93a4bd; }
+  p.sub { margin: 0; color: #93a4bd; }
+  #status { min-height: 20px; margin: 0 0 12px; font-size: 13px; }
   section { background: #141c2b; border: 1px solid #243149; border-radius: 14px; padding: 18px; margin: 0 0 18px; }
-  h2 { margin: 0 0 12px; font-size: 17px; }
+  h2 { margin: 0; font-size: 17px; }
+  .tablewrap { overflow-x: auto; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; }
   th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #243149; vertical-align: middle; }
   th { color: #93a4bd; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  th:last-child, td:last-child { text-align: right; }
   tr:last-child td { border-bottom: 0; }
   .muted { color: #93a4bd; font-size: 12px; }
   .game { display: flex; align-items: center; gap: 10px; }
   .game img { width: 40px; height: 40px; border-radius: 9px; object-fit: cover; background: #243149; flex: none; }
-  a.btn, button { display: inline-block; border: 0; border-radius: 9px; padding: 9px 13px; font-weight: 600; cursor: pointer; text-decoration: none; font-size: 13px; }
+  a.btn, button { display: inline-block; border: 0; border-radius: 9px; padding: 9px 13px; font-weight: 600; cursor: pointer; text-decoration: none; font-size: 13px; white-space: nowrap; }
   a.btn, button.primary { background: #7c5cf0; color: #fff; }
   button.secondary { background: #243149; color: #e6edf7; }
+  button.danger { background: #7f1d1d; color: #fecaca; }
   button:disabled { opacity: .5; cursor: default; }
+  a.btn.small, button.small { padding: 7px 10px; font-size: 12px; border-radius: 8px; }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  input[type=file] { color: #e6edf7; }
-  #msg { margin-top: 10px; min-height: 20px; font-size: 13px; }
+  .between { justify-content: space-between; }
+  .actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
   .ok { color: #34d399; } .err { color: #f87171; }
 </style>
 </head>
 <body>
 <main>
-  <h1>SaveHub Local</h1>
-  <p class="sub">Console file access over your local network.</p>
+  <header class="head">
+    <img class="logo" src="/logo.jpg" alt="SaveHub logo">
+    <div>
+      <h1>SaveHub Local</h1>
+      <p class="sub">Download, replace &amp; delete your save data over HTTP</p>
+    </div>
+  </header>
+
+  <div id="status"></div>
 
   <section>
-    <div class="row" style="justify-content:space-between;margin-bottom:10px">
-      <h2 style="margin:0">Local backups</h2>
-      <button class="secondary" onclick="refresh()">Refresh</button>
+    <div class="row between" style="margin-bottom:8px">
+      <h2>Local backups</h2>
+      <div class="row">
+        <button class="secondary" onclick="refresh()">Refresh</button>
+        <button class="primary" onclick="pickUpload()">Upload new</button>
+      </div>
     </div>
-    <table>
-      <thead><tr><th>Game / Title</th><th>Backup</th><th>Size</th><th></th></tr></thead>
-      <tbody id="rows"><tr><td colspan="4" class="muted">Loading...</td></tr></tbody>
-    </table>
+    <p class="muted" style="margin:0 0 10px">Download backups to your PC, replace a backup with a new archive, or delete old backups. Upload new saves go to Downloads on the console.</p>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Game / Title</th><th>Backup</th><th>Size</th><th>Actions</th></tr></thead>
+        <tbody id="rows"><tr><td colspan="4" class="muted">Loading...</td></tr></tbody>
+      </table>
+    </div>
   </section>
 
-  <section>
-    <h2>Upload archive</h2>
-    <p class="muted">Upload a SaveHub archive (.zip). It is saved to Downloads on the console; restore it from the Downloads screen in SaveHub.</p>
-    <div class="row">
-      <input id="file" type="file" accept=".zip">
-      <button class="primary" onclick="upload()">Upload</button>
-    </div>
-    <div id="msg"></div>
-  </section>
+  <input id="replaceFile" type="file" accept=".zip" hidden>
+  <input id="uploadFile" type="file" accept=".zip" hidden>
 </main>
 <script>
+let pendingReplace = null;
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
@@ -64,6 +78,11 @@ function size(b) {
   if (b < 1024) return b + ' B';
   if (b < 1024*1024) return (b/1024).toFixed(1) + ' KB';
   return (b/1024/1024).toFixed(1) + ' MB';
+}
+function setStatus(text, cls) {
+  const s = document.getElementById('status');
+  s.className = cls || '';
+  s.textContent = text || '';
 }
 async function refresh() {
   const rows = document.getElementById('rows');
@@ -81,27 +100,72 @@ async function refresh() {
       '</div></td>' +
       '<td>' + esc(b.name) + '</td>' +
       '<td>' + size(b.size) + '</td>' +
-      '<td><a class="btn" href="/download?path=' + encodeURIComponent(b.path) + '">Download ZIP</a></td>' +
+      '<td><div class="actions">' +
+      '<a class="btn small" href="/download?path=' + encodeURIComponent(b.path) + '">Download ZIP</a>' +
+      '<button class="secondary small" data-path="' + esc(b.path) + '" onclick="replaceBackup(this)">Replace</button>' +
+      '<button class="danger small" data-path="' + esc(b.path) + '" data-name="' + esc(b.game) + '" onclick="deleteBackup(this)">Delete</button>' +
+      '</div></td>' +
       '</tr>').join('');
   } catch (e) {
     rows.innerHTML = '<tr><td colspan="4" class="err">Could not load backups.</td></tr>';
   }
 }
-async function upload() {
-  const f = document.getElementById('file').files[0];
-  const msg = document.getElementById('msg');
-  if (!f) { msg.className = 'err'; msg.textContent = 'Choose a .zip file first.'; return; }
-  msg.className = ''; msg.textContent = 'Uploading...';
+function pickUpload() {
+  document.getElementById('uploadFile').click();
+}
+function replaceBackup(btn) {
+  pendingReplace = btn.dataset.path;
+  document.getElementById('replaceFile').click();
+}
+async function deleteBackup(btn) {
+  const path = btn.dataset.path;
+  const name = btn.dataset.name || 'this backup';
+  if (!confirm('Delete backup for ' + name + '?\n\nThis cannot be undone.')) return;
+  setStatus('Deleting backup...', '');
+  try {
+    const r = await fetch('/delete?path=' + encodeURIComponent(path), { method: 'POST' });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'delete failed');
+    setStatus('Backup deleted.', 'ok');
+    refresh();
+  } catch (e) {
+    setStatus('Delete failed: ' + e.message, 'err');
+  }
+}
+document.getElementById('replaceFile').addEventListener('change', async (ev) => {
+  const inp = ev.target;
+  const f = inp.files[0];
+  inp.value = '';
+  const path = pendingReplace;
+  pendingReplace = null;
+  if (!f || !path) return;
+  if (!confirm('Replace this backup with "' + f.name + '"?\n\nThe existing backup contents will be replaced.')) return;
+  setStatus('Replacing backup...', '');
+  try {
+    const r = await fetch('/replace?path=' + encodeURIComponent(path), { method: 'POST', body: f });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'replace failed');
+    setStatus('Backup replaced.', 'ok');
+    refresh();
+  } catch (e) {
+    setStatus('Replace failed: ' + e.message, 'err');
+  }
+});
+document.getElementById('uploadFile').addEventListener('change', async (ev) => {
+  const inp = ev.target;
+  const f = inp.files[0];
+  inp.value = '';
+  if (!f) return;
+  setStatus('Uploading to Downloads...', '');
   try {
     const r = await fetch('/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: f });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || 'upload failed');
-    msg.className = 'ok'; msg.textContent = 'Uploaded to Downloads: ' + j.name;
-    document.getElementById('file').value = '';
+    setStatus('Uploaded to Downloads: ' + j.name + ' — restore it from the Downloads screen in SaveHub.', 'ok');
   } catch (e) {
-    msg.className = 'err'; msg.textContent = 'Upload failed: ' + e.message;
+    setStatus('Upload failed: ' + e.message, 'err');
   }
-}
+});
 refresh();
 </script>
 </body>

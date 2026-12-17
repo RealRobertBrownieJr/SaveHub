@@ -358,6 +358,116 @@ static void handle_upload(int fd, const char* target, const char* hdr,
     (void)hdr;
 }
 
+static bool receive_body_to_file(int fd, const uint8_t* pre, size_t prelen,
+                                 size_t content_len, const char* dest)
+{
+    FILE* f = fopen(dest, "wb");
+    if (!f) return false;
+    bool ok = true;
+    if (prelen > content_len) prelen = content_len;
+    if (prelen > 0 && fwrite(pre, 1, prelen, f) != prelen) ok = false;
+    size_t written = prelen;
+    char buf[16 * 1024];
+    while (ok && written < content_len) {
+        size_t want = content_len - written;
+        if (want > sizeof buf) want = sizeof buf;
+        ssize_t n = recv(fd, buf, want, 0);
+        if (n <= 0) { ok = false; break; }
+        if (fwrite(buf, 1, (size_t)n, f) != (size_t)n) { ok = false; break; }
+        written += (size_t)n;
+    }
+    fclose(f);
+    return ok && written == content_len;
+}
+
+static void handle_delete(int fd, const char* target)
+{
+    char path[640] = "";
+    if (!query_param(target, "path", path, sizeof path) || !path_is_backup(path)) {
+        send_err(fd, 400, "Bad Request", "invalid backup path");
+        return;
+    }
+    if (sh_rm_rf(path) != 0 && sh_dir_exists(path)) {
+        send_err(fd, 500, "Internal Server Error", "could not delete backup");
+        return;
+    }
+    sh_log("webui deleted backup %s", path);
+    send_text(fd, 200, "OK", "application/json", "{\"ok\":true}");
+}
+
+static void handle_replace(int fd, const char* target, const uint8_t* pre,
+                           size_t prelen, size_t content_len)
+{
+    if (content_len == 0) { send_err(fd, 400, "Bad Request", "empty upload"); return; }
+    if (content_len > WEBUI_MAX_UPLOAD) { send_err(fd, 413, "Payload Too Large", "file too large"); return; }
+    char path[640] = "";
+    if (!query_param(target, "path", path, sizeof path) || !path_is_backup(path)) {
+        send_err(fd, 400, "Bad Request", "invalid backup path");
+        return;
+    }
+    sh_mkdir_p(SH_CACHE);
+    char tmpzip[512], tmpdir[512], olddir[512];
+    snprintf(tmpzip, sizeof tmpzip, SH_CACHE "/web-replace.zip");
+    snprintf(tmpdir, sizeof tmpdir, SH_CACHE "/web-replace-new");
+    snprintf(olddir, sizeof olddir, SH_CACHE "/web-replace-old");
+    unlink(tmpzip);
+    sh_rm_rf(tmpdir);
+    sh_rm_rf(olddir);
+    if (!receive_body_to_file(fd, pre, prelen, content_len, tmpzip)) {
+        unlink(tmpzip);
+        send_err(fd, 400, "Bad Request", "upload interrupted");
+        return;
+    }
+    ZipStats zs;
+    if (zip_validate(tmpzip, &zs) != 0) {
+        unlink(tmpzip);
+        send_err(fd, 400, "Bad Request", zs.error[0] ? zs.error : "not a valid zip archive");
+        return;
+    }
+    if (zip_extract_safe(tmpzip, tmpdir, &zs) != 0) {
+        unlink(tmpzip);
+        sh_rm_rf(tmpdir);
+        send_err(fd, 500, "Internal Server Error", zs.error[0] ? zs.error : "could not extract archive");
+        return;
+    }
+    unlink(tmpzip);
+    bool moved_old = false;
+    if (sh_dir_exists(path)) {
+        if (rename(path, olddir) != 0) {
+            sh_rm_rf(tmpdir);
+            send_err(fd, 500, "Internal Server Error", "could not move old backup aside");
+            return;
+        }
+        moved_old = true;
+    }
+    if (rename(tmpdir, path) != 0) {
+        if (moved_old) rename(olddir, path);
+        sh_rm_rf(tmpdir);
+        send_err(fd, 500, "Internal Server Error", "could not install replacement backup");
+        return;
+    }
+    if (moved_old) sh_rm_rf(olddir);
+    sh_log("webui replaced backup %s", path);
+    send_text(fd, 200, "OK", "application/json", "{\"ok\":true}");
+}
+
+static void handle_logo(int fd)
+{
+    FILE* f = fopen("romfs:/icon.jpg", "rb");
+    if (!f) { send_err(fd, 404, "Not Found", "logo missing"); return; }
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz <= 0 || sz > 512 * 1024) { fclose(f); send_err(fd, 500, "Internal Server Error", "bad logo"); return; }
+    uint8_t* buf = (uint8_t*)malloc((size_t)sz);
+    if (!buf) { fclose(f); send_err(fd, 500, "Internal Server Error", "out of memory"); return; }
+    size_t n = fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+    send_header(fd, 200, "OK", "image/jpeg", n, NULL);
+    send_all(fd, buf, n);
+    free(buf);
+}
+
 static void handle_root(int fd)
 {
     FILE* f = fopen("romfs:/web.html", "rb");
@@ -462,6 +572,8 @@ static void handle_client(int fd)
         handle_root(fd);
     } else if (!strcmp(method, "GET") && !strcmp(target, "/api/backups")) {
         handle_backups(fd);
+    } else if (!strcmp(method, "GET") && !strcmp(target, "/logo.jpg")) {
+        handle_logo(fd);
     } else if (!strcmp(method, "GET") && !strncmp(target, "/icon?", 6)) {
         handle_icon(fd, target);
     } else if (!strcmp(method, "GET") && !strncmp(target, "/download?", 10)) {
@@ -472,6 +584,14 @@ static void handle_client(int fd)
         const uint8_t* pre = (const uint8_t*)(hdr + hend);
         size_t prelen = hlen > hend ? hlen - hend : 0;
         handle_upload(fd, target, hdr, pre, prelen, clen);
+    } else if (!strcmp(method, "POST") && !strncmp(target, "/replace?", 9)) {
+        size_t clen = 0;
+        if (!parse_content_length(hdr, &clen)) { send_err(fd, 411, "Length Required", "missing content length"); return; }
+        const uint8_t* pre = (const uint8_t*)(hdr + hend);
+        size_t prelen = hlen > hend ? hlen - hend : 0;
+        handle_replace(fd, target, pre, prelen, clen);
+    } else if (!strcmp(method, "POST") && !strncmp(target, "/delete?", 8)) {
+        handle_delete(fd, target);
     } else {
         send_err(fd, 404, "Not Found", "not found");
     }

@@ -44,8 +44,9 @@ Grab the latest NRO from the **[Releases](../../releases)** page:
   - `B` exit select mode
 - **Downloads** — downloaded community archives are kept locally so they can be restored again later; `Y` toggles auto-delete after restore.
 - **Local browser access** — while SaveHub is running, open the `http://<switch-ip>:42069` address shown in **Settings** on a PC on the same Wi-Fi:
-  - browse local save backups and download them as `.zip` files
-  - upload a `.zip` archive from the PC into the console's Downloads, then restore it from the Downloads screen
+  - browse local save backups with game titles/icons and download them as `.zip` files
+  - replace a backup with an uploaded `.zip` archive, or delete old backups
+  - upload a new `.zip` archive from the PC into the console's Downloads, then restore it from the Downloads screen
 - **Restore destination** — when restoring on Switch 2, choose **Auto / SysNAND / nx2-flow**:
   - **Auto** = SysNAND if a NAND save exists, otherwise nx2-flow
   - Existing saves are backed up automatically before restoring
