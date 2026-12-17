@@ -41,6 +41,11 @@ bool cfg_server_is_default(void)
     return strcmp(def, g_cfg.server) == 0;
 }
 
+void cfg_reset_server(void)
+{
+    default_server_url(g_cfg.server, sizeof g_cfg.server);
+}
+
 void cfg_load(void)
 {
     cfg_defaults();

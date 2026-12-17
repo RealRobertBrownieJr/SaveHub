@@ -57,6 +57,7 @@ typedef struct {
     int nav_sel;
     bool nav_focus;
     int home_sel;
+    int settings_sel;
     Theme th;
 
     TitleEntry titles[200];
@@ -1708,27 +1709,33 @@ static void render_profile(void)
                       cfg_server_is_default() ? "Community server (built-in)" : g_cfg.server, t->text);
 }
 
+static void settings_row(int y, const char* title, const char* value, bool sel,
+                         const char* action, const Theme* t)
+{
+    gfx_rrect(288, y, 952, 88, 18, sel ? t->card_hi : t->card);
+    if (sel) gfx_fill(288, y + 14, 4, 60, t->accent);
+    gfx_text(312, y + 16, FONT_BODY, title, t->text);
+    gfx_text_ellipsis(312, y + 48, 740, FONT_SMALL, value, sel ? t->text : t->muted);
+    if (sel) draw_pill(1120, y + 28, action, t->card, t->accent2);
+}
+
 static void render_settings(void)
 {
     const Theme* t = &g.th;
     draw_header("Settings", "Server connection and appearance");
     int y = 150;
-    gfx_rrect(288, y, 952, 88, 18, t->card);
-    gfx_text(312, y + 16, FONT_BODY, "Server URL", t->text);
-    gfx_text_ellipsis(312, y + 48, 760, FONT_SMALL,
-                      cfg_server_is_default() ? "Community server (built-in)" : g_cfg.server, t->muted);
-    draw_pill(1120, y + 28, "A  Edit", t->card_hi, t->accent2);
-    y += 104;
-    gfx_rrect(288, y, 952, 88, 18, t->card);
-    gfx_text(312, y + 16, FONT_BODY, "Theme", t->text);
-    gfx_text(312, y + 48, FONT_SMALL, g_cfg.theme == 0 ? "Dark" : "Light", t->muted);
-    draw_pill(1120, y + 28, "A  Toggle", t->card_hi, t->accent2);
-    y += 104;
-    gfx_rrect(288, y, 952, 88, 18, t->card);
-    gfx_text(312, y + 16, FONT_BODY, "Default save sorting", t->text);
     static const char* sorts[] = {"popular", "rating", "newest", "downloads"};
-    gfx_text(312, y + 48, FONT_SMALL, sorts[g.save_sort_idx % 4], t->muted);
-    draw_pill(1120, y + 28, "A  Cycle", t->card_hi, t->accent2);
+    char sortval[32];
+    snprintf(sortval, sizeof sortval, "%s", sorts[g.save_sort_idx % 4]);
+    settings_row(y, "Server URL",
+                 cfg_server_is_default() ? "Community server (built-in)" : g_cfg.server,
+                 g.settings_sel == 0, "A  Edit", t);
+    y += 104;
+    settings_row(y, "Theme", g_cfg.theme == 0 ? "Dark" : "Light",
+                 g.settings_sel == 1, "A  Toggle", t);
+    y += 104;
+    settings_row(y, "Default save sorting", sortval,
+                 g.settings_sel == 2, "A  Cycle", t);
     y += 104;
     gfx_rrect(288, y, 952, 88, 18, t->card);
     gfx_text(312, y + 16, FONT_BODY, "Local browser access", t->text);
@@ -2400,6 +2407,7 @@ static void enter_screen(Screen sc)
         }
         case SC_BACKUPS: load_backups(); break;
         case SC_DOWNLOADS: load_downloads(); break;
+        case SC_SETTINGS: g.settings_sel = 0; break;
         default: break;
     }
 }
@@ -2860,22 +2868,42 @@ static bool handle_content_input(u64 down)
                 }
             }
             return true;
-        case SC_SETTINGS:
+        case SC_SETTINGS: {
+            const int nsettings = 3;
+            if (down & HidNpadButton_Up) g.settings_sel = (g.settings_sel + nsettings - 1) % nsettings;
+            if (down & HidNpadButton_Down) g.settings_sel = (g.settings_sel + 1) % nsettings;
             if (down & HidNpadButton_A) {
-                /* selection by vertical position of a settings cursor: reuse home_sel? keep simple by cycling all with X */
-            }
-            if (down & HidNpadButton_Up) { /* no list cursor; A edits server, X toggles theme, Y cycles sort */ }
-            if (down & HidNpadButton_A) {
-                char url[256] = "";
-                sh_strcpy(url, sizeof url, g_cfg.server);
-                if (prompt_text("Server URL", "e.g. http://192.168.0.50:8787", url, url, sizeof url, false, 200)) {
-                    sh_trim(url);
-                    if (url[0]) { sh_strcpy(g_cfg.server, sizeof g_cfg.server, url); cfg_save(); toast("Server URL saved."); }
+                if (g.settings_sel == 0) {
+                    char url[256] = "";
+                    if (cfg_server_is_default()) {
+                        if (prompt_text("Server URL", "Enter a custom URL, or leave empty for Community server",
+                                        url, url, sizeof url, false, 200)) {
+                            sh_trim(url);
+                            if (url[0]) { sh_strcpy(g_cfg.server, sizeof g_cfg.server, url); cfg_save(); toast("Server URL saved."); }
+                        }
+                    } else {
+                        sh_strcpy(url, sizeof url, g_cfg.server);
+                        if (prompt_text("Server URL", "Edit URL, or leave empty to reset to Community server",
+                                        url, url, sizeof url, false, 200)) {
+                            sh_trim(url);
+                            if (url[0]) { sh_strcpy(g_cfg.server, sizeof g_cfg.server, url); cfg_save(); toast("Server URL saved."); }
+                            else { cfg_reset_server(); cfg_save(); toast("Reset to Community server."); }
+                        }
+                    }
+                } else if (g.settings_sel == 1) {
+                    g_cfg.theme = g_cfg.theme ? 0 : 1;
+                    cfg_save();
+                    toast(g_cfg.theme ? "Theme: Light" : "Theme: Dark");
+                } else if (g.settings_sel == 2) {
+                    static const char* sorts[] = {"popular", "rating", "newest", "downloads"};
+                    g.save_sort_idx = (g.save_sort_idx + 1) % 4;
+                    sh_strcpy(g_cfg.sort_mode, sizeof g_cfg.sort_mode, sorts[g.save_sort_idx % 4]);
+                    cfg_save();
+                    toast(sorts[g.save_sort_idx % 4]);
                 }
             }
-            if (down & HidNpadButton_X) { g_cfg.theme = g_cfg.theme ? 0 : 1; cfg_save(); }
-            if (down & HidNpadButton_Y) { g.save_sort_idx = (g.save_sort_idx + 1) % 4; cfg_save(); }
             return true;
+        }
         case SC_UPLOAD:
             if (g.up_step == 0) {
                 if (down & HidNpadButton_Up) g.up_profile_idx = (g.up_profile_idx + g.profile_count - 1) % (g.profile_count ? g.profile_count : 1);
@@ -2949,6 +2977,10 @@ int ui_init(void)
     memset(&g, 0, sizeof g);
     g.screen = SC_HOME;
     g.home_sel = 0;
+    if (!strcmp(g_cfg.sort_mode, "rating")) g.save_sort_idx = 1;
+    else if (!strcmp(g_cfg.sort_mode, "newest")) g.save_sort_idx = 2;
+    else if (!strcmp(g_cfg.sort_mode, "downloads")) g.save_sort_idx = 3;
+    else g.save_sort_idx = 0;
     g.profile_count = savefs_profiles(g.profiles, 8);
     g.title_count = 0;
     g.community_saves = -1;
