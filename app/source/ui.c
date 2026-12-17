@@ -6,6 +6,7 @@
 #include "sha256.h"
 #include "http.h"
 #include "api.h"
+#include "webui.h"
 #include <switch.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1730,6 +1731,18 @@ static void render_settings(void)
     draw_pill(1120, y + 28, "A  Cycle", t->card_hi, t->accent2);
     y += 104;
     gfx_rrect(288, y, 952, 88, 18, t->card);
+    gfx_text(312, y + 16, FONT_BODY, "Local browser access", t->text);
+    char weburl[96];
+    if (webui_get_url(weburl, sizeof weburl)) {
+        char line2[160];
+        snprintf(line2, sizeof line2, "%s", weburl);
+        gfx_text_ellipsis(312, y + 48, 760, FONT_SMALL, line2, t->accent2);
+    } else {
+        gfx_text(312, y + 48, FONT_SMALL, "Connect to Wi-Fi to manage saves from a PC browser", t->muted);
+    }
+    draw_pill(1050, y + 28, "Port 42069", t->card_hi, t->accent2);
+    y += 104;
+    gfx_rrect(288, y, 952, 88, 18, t->card);
     gfx_text(312, y + 16, FONT_BODY, "About SaveHub", t->text);
     char line[192];
     snprintf(line, sizeof line, "Version %s  -  community save library for Switch 2 homebrew", SH_VERSION);
@@ -2944,6 +2957,7 @@ int ui_init(void)
     load_installed();
     load_backups();
     load_downloads();
+    webui_init();
     sh_log("ui_init done titles=%d profiles=%d backups=%d", g.title_count, g.profile_count, g.backup_count);
     return 0;
 }
@@ -2972,6 +2986,7 @@ int ui_run(void)
     sh_log("ui_run profile_ensure done");
     refresh_stats();
     while (appletMainLoop()) {
+        webui_poll();
         padUpdate(&g_pad);
         u64 down = padGetButtonsDown(&g_pad);
         u64 held = padGetButtons(&g_pad);
@@ -3039,6 +3054,7 @@ int ui_run(void)
 
 void ui_shutdown(void)
 {
+    webui_shutdown();
     gfx_gif_free(&g.egg_gif);
     for (int i = 0; i < g.title_count && i < 200; i++) gfx_image_free(&g.title_icons[i]);
     for (int i = 0; i < API_MAX_GAMES; i++) gfx_image_free(&g.game_icons[i]);

@@ -4,7 +4,7 @@ A community save-sharing homebrew app for **Nintendo Switch 2 and Nintendo Switc
 
 SaveHub lets you back up your game saves, share them with the community, browse and download saves uploaded by other players, and restore them safely. Everything is controller-first on the console, with no manual sign-in and no PC required.
 
-An official community backend is built into the app and used by default, so no setup is required. The backend can also be self-hosted for local cloud save storage without community saves; see [`docs/DEPLOY.md`](docs/DEPLOY.md).
+An official community backend is built into the app and used by default, so no setup is required.
 
 ---
 
@@ -43,6 +43,9 @@ Grab the latest NRO from the **[Releases](../../releases)** page:
   - `ZR` restore marked backups
   - `B` exit select mode
 - **Downloads** — downloaded community archives are kept locally so they can be restored again later; `Y` toggles auto-delete after restore.
+- **Local browser access** — while SaveHub is running, open the `http://<switch-ip>:42069` address shown in **Settings** on a PC on the same Wi-Fi:
+  - browse local save backups and download them as `.zip` files
+  - upload a `.zip` archive from the PC into the console's Downloads, then restore it from the Downloads screen
 - **Restore destination** — when restoring on Switch 2, choose **Auto / SysNAND / nx2-flow**:
   - **Auto** = SysNAND if a NAND save exists, otherwise nx2-flow
   - Existing saves are backed up automatically before restoring
@@ -131,9 +134,8 @@ Saves are treated as untrusted input at every step:
 Zero-dependency Python 3 (stdlib only) API server:
 
 - `ThreadingHTTPServer`, SQLite metadata, zip validation and hashing.
-- Object storage abstraction: local disk or Cloudflare R2 (S3-compatible, manual SigV4).
-- Production host currently runs on PythonAnywhere through `pythonanywhere/wsgi.py`, with a hybrid storage adapter.
-- Archive storage blob-keyed by SHA-256; metadata in SQLite.
+- Archive storage keyed by SHA-256; metadata in SQLite.
+- Production host runs on PythonAnywhere through `pythonanywhere/wsgi.py`, with a hybrid storage adapter.
 - Upload protocol:
   1. `POST /api/v1/uploads` — metadata
   2. `PUT /api/v1/uploads/{id}` — raw zip
@@ -187,7 +189,7 @@ Run tests:
 python backend/test_api.py
 ```
 
-Deployment guides: [`docs/DEPLOY.md`](docs/DEPLOY.md), [`docs/PYTHONANYWHERE_DEPLOY.md`](docs/PYTHONANYWHERE_DEPLOY.md).
+Deployment guide: [`docs/PYTHONANYWHERE_DEPLOY.md`](docs/PYTHONANYWHERE_DEPLOY.md).
 
 ---
 
@@ -196,10 +198,9 @@ Deployment guides: [`docs/DEPLOY.md`](docs/DEPLOY.md), [`docs/PYTHONANYWHERE_DEP
 ```
 app/            Switch client (C)
 backend/        Python 3 API server + tests
-pythonanywhere/ WSGI adapter for the live host
-worker/         Legacy Cloudflare Worker experiment
-docs/           Architecture, deployment and progress notes
-tools/          Icon generator and deployment scripts
+pythonanywhere/ WSGI adapter for the live backend
+docs/           Architecture and progress notes
+tools/          Icon generator and backend deploy script
 ```
 
 ---

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SaveHub Local</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: #0b1018; color: #e6edf7; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 18px 60px; }
+  h1 { margin: 0 0 4px; font-size: 28px; }
+  p.sub { margin: 0 0 22px; color: #93a4bd; }
+  section { background: #141c2b; border: 1px solid #243149; border-radius: 14px; padding: 18px; margin: 0 0 18px; }
+  h2 { margin: 0 0 12px; font-size: 17px; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid #243149; vertical-align: middle; }
+  th { color: #93a4bd; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  tr:last-child td { border-bottom: 0; }
+  .muted { color: #93a4bd; font-size: 12px; }
+  a.btn, button { display: inline-block; border: 0; border-radius: 9px; padding: 9px 13px; font-weight: 600; cursor: pointer; text-decoration: none; font-size: 13px; }
+  a.btn, button.primary { background: #7c5cf0; color: #fff; }
+  button.secondary { background: #243149; color: #e6edf7; }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  input[type=file] { color: #e6edf7; }
+  #msg { margin-top: 10px; min-height: 20px; font-size: 13px; }
+  .ok { color: #34d399; } .err { color: #f87171; }
+</style>
+</head>
+<body>
+<main>
+  <h1>SaveHub Local</h1>
+  <p class="sub">Console file access over your local network.</p>
+
+  <section>
+    <div class="row" style="justify-content:space-between;margin-bottom:10px">
+      <h2 style="margin:0">Local backups</h2>
+      <button class="secondary" onclick="refresh()">Refresh</button>
+    </div>
+    <table>
+      <thead><tr><th>Game / Title</th><th>Backup</th><th>Size</th><th></th></tr></thead>
+      <tbody id="rows"><tr><td colspan="4" class="muted">Loading...</td></tr></tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>Upload archive</h2>
+    <p class="muted">Upload a SaveHub archive (.zip). It is saved to Downloads on the console; restore it from the Downloads screen in SaveHub.</p>
+    <div class="row">
+      <input id="file" type="file" accept=".zip">
+      <button class="primary" onclick="upload()">Upload</button>
+    </div>
+    <div id="msg"></div>
+  </section>
+</main>
+<script>
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function size(b) {
+  if (b < 1024) return b + ' B';
+  if (b < 1024*1024) return (b/1024).toFixed(1) + ' KB';
+  return (b/1024/1024).toFixed(1) + ' MB';
+}
+async function refresh() {
+  const rows = document.getElementById('rows');
+  try {
+    const r = await fetch('/api/backups');
+    const j = await r.json();
+    if (!j.backups || !j.backups.length) {
+      rows.innerHTML = '<tr><td colspan="4" class="muted">No local backups found.</td></tr>';
+      return;
+    }
+    rows.innerHTML = j.backups.map(b => '<tr>' +
+      '<td><b>' + esc(b.game) + '</b><div class="muted">' + esc(b.source) + '</div></td>' +
+      '<td>' + esc(b.name) + '</td>' +
+      '<td>' + size(b.size) + '</td>' +
+      '<td><a class="btn" href="/download?path=' + encodeURIComponent(b.path) + '">Download ZIP</a></td>' +
+      '</tr>').join('');
+  } catch (e) {
+    rows.innerHTML = '<tr><td colspan="4" class="err">Could not load backups.</td></tr>';
+  }
+}
+async function upload() {
+  const f = document.getElementById('file').files[0];
+  const msg = document.getElementById('msg');
+  if (!f) { msg.className = 'err'; msg.textContent = 'Choose a .zip file first.'; return; }
+  msg.className = ''; msg.textContent = 'Uploading...';
+  try {
+    const r = await fetch('/upload?name=' + encodeURIComponent(f.name), { method: 'POST', body: f });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'upload failed');
+    msg.className = 'ok'; msg.textContent = 'Uploaded to Downloads: ' + j.name;
+    document.getElementById('file').value = '';
+  } catch (e) {
+    msg.className = 'err'; msg.textContent = 'Upload failed: ' + e.message;
+  }
+}
+refresh();
+</script>
+</body>
+</html>
