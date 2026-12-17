@@ -110,7 +110,55 @@ static void json_append(char* buf, size_t cap, size_t* len, const char* s)
     buf[*len] = 0;
 }
 
-static void scan_root_json(const char* root, const char* source, char* buf, size_t cap, size_t* len, int* count)
+static void tid_from_name(const char* folder, char* out, size_t cap)
+{
+    if (!out || cap == 0) return;
+    out[0] = 0;
+    const char* p = folder;
+    if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) p += 2;
+    for (int i = 0; i < 16; i++) {
+        if (!isxdigit((unsigned char)p[i])) return;
+    }
+    if (p[16] && p[16] != ' ' && p[16] != '-' && p[16] != '_') return;
+    snprintf(out, cap, "%.16s", p);
+    for (char* q = out; *q; q++) *q = (char)tolower((unsigned char)*q);
+}
+
+static const char* title_lookup(const TitleEntry* titles, int n, const char* tid)
+{
+    if (!tid || !tid[0]) return NULL;
+    for (int i = 0; i < n; i++) {
+        if (!strcasecmp(titles[i].id, tid) && titles[i].name[0]) return titles[i].name;
+    }
+    return NULL;
+}
+
+static void backup_name_for(const TitleEntry* titles, int tn, const char* bpath,
+                            const char* tid, const char* fallback, char* out, size_t cap)
+{
+    const char* nm = title_lookup(titles, tn, tid);
+    if (nm && nm[0]) { sh_strcpy(out, cap, nm); return; }
+    char mpath[700];
+    snprintf(mpath, sizeof mpath, "%s/meta.json", bpath);
+    FILE* mf = fopen(mpath, "rb");
+    if (mf) {
+        char buf[1024];
+        size_t n = fread(buf, 1, sizeof buf - 1, mf);
+        fclose(mf);
+        buf[n] = 0;
+        char gn[128] = "";
+        if (sh_json_get_str(buf, "game_name", gn, sizeof gn) && gn[0] &&
+            (!tid[0] || strcasecmp(gn, tid))) {
+            sh_strcpy(out, cap, gn);
+            return;
+        }
+    }
+    if (tid[0]) sh_strcpy(out, cap, tid);
+    else sh_strcpy(out, cap, fallback);
+}
+
+static void scan_root_json(const char* root, const char* source, char* buf, size_t cap, size_t* len, int* count,
+                           const TitleEntry* titles, int tn)
 {
     DIR* td = opendir(root);
     if (!td) return;
@@ -120,6 +168,8 @@ static void scan_root_json(const char* root, const char* source, char* buf, size
         char tpath[512];
         snprintf(tpath, sizeof tpath, "%s/%s", root, te->d_name);
         if (!sh_dir_exists(tpath)) continue;
+        char tid[20] = "";
+        tid_from_name(te->d_name, tid, sizeof tid);
         DIR* bd = opendir(tpath);
         if (!bd) continue;
         struct dirent* be;
@@ -134,15 +184,18 @@ static void scan_root_json(const char* root, const char* source, char* buf, size
             struct stat st;
             long long mtime = 0;
             if (stat(bpath, &st) == 0) mtime = (long long)st.st_mtime;
-            char ep[768], eg[512], en[512], item[2048];
+            char game[256];
+            backup_name_for(titles, tn, bpath, tid, te->d_name, game, sizeof game);
+            char ep[768], eg[1024], en[512], et[64], item[2560];
             sh_json_escape(bpath, ep, sizeof ep);
-            sh_json_escape(te->d_name, eg, sizeof eg);
+            sh_json_escape(game, eg, sizeof eg);
             sh_json_escape(be->d_name, en, sizeof en);
+            sh_json_escape(tid, et, sizeof et);
             snprintf(item, sizeof item,
                      "%s{\"path\":\"%s\",\"game\":\"%s\",\"name\":\"%s\",\"size\":%llu,"
-                     "\"time\":%lld,\"source\":\"%s\"}",
+                     "\"time\":%lld,\"source\":\"%s\",\"tid\":\"%s\"}",
                      *count ? "," : "", ep, eg, en,
-                     (unsigned long long)size, mtime, source);
+                     (unsigned long long)size, mtime, source, et);
             json_append(buf, cap, len, item);
             (*count)++;
         }
@@ -155,15 +208,19 @@ static void handle_backups(int fd)
 {
     char* body = (char*)malloc(WEBUI_JSON_CAP);
     if (!body) { send_err(fd, 500, "Internal Server Error", "out of memory"); return; }
+    TitleEntry* titles = (TitleEntry*)calloc(200, sizeof(TitleEntry));
+    int tn = titles ? savefs_titles(titles, 200) : 0;
+    if (tn < 0) tn = 0;
     size_t len = 0;
     body[0] = 0;
     json_append(body, WEBUI_JSON_CAP, &len, "{\"backups\":[");
     int count = 0;
     sh_mkdir_p(SH_BACKUPS);
-    scan_root_json(SH_BACKUPS, "SaveHub", body, WEBUI_JSON_CAP, &len, &count);
-    scan_root_json(SH_CP_BACKUPS, "Checkpoint", body, WEBUI_JSON_CAP, &len, &count);
+    scan_root_json(SH_BACKUPS, "SaveHub", body, WEBUI_JSON_CAP, &len, &count, titles, tn);
+    scan_root_json(SH_CP_BACKUPS, "Checkpoint", body, WEBUI_JSON_CAP, &len, &count, titles, tn);
     json_append(body, WEBUI_JSON_CAP, &len, "]}");
     send_text(fd, 200, "OK", "application/json", body);
+    free(titles);
     free(body);
 }
 
@@ -318,6 +375,70 @@ static void handle_root(int fd)
     free(buf);
 }
 
+static bool is_hex_tid(const char* tid)
+{
+    if (!tid || strlen(tid) != 16) return false;
+    for (int i = 0; i < 16; i++) if (!isxdigit((unsigned char)tid[i])) return false;
+    return true;
+}
+
+static void serve_icon_buf(int fd, const uint8_t* data, size_t len)
+{
+    const char* ctype = "image/jpeg";
+    if (len >= 8 && data[0] == 0x89 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G') ctype = "image/png";
+    send_header(fd, 200, "OK", ctype, len, NULL);
+    send_all(fd, data, len);
+}
+
+static void handle_icon(int fd, const char* target)
+{
+    char tidraw[32] = "", tid[20] = "";
+    if (!query_param(target, "tid", tidraw, sizeof tidraw) || !is_hex_tid(tidraw)) {
+        send_err(fd, 400, "Bad Request", "invalid title id");
+        return;
+    }
+    for (int i = 0; i < 16; i++) tid[i] = (char)tolower((unsigned char)tidraw[i]);
+    tid[16] = 0;
+    u64 id = strtoull(tid, NULL, 16);
+    NsApplicationControlData* acd = (NsApplicationControlData*)malloc(sizeof(NsApplicationControlData));
+    if (acd) {
+        u64 actual = 0;
+        if (savefs_control_data(id, acd, &actual)) {
+            u64 icon_len = actual > sizeof(NacpStruct) ? actual - sizeof(NacpStruct) : 0;
+            if (icon_len > 0 && icon_len <= sizeof acd->icon) {
+                serve_icon_buf(fd, acd->icon, (size_t)icon_len);
+                free(acd);
+                return;
+            }
+        }
+        free(acd);
+    }
+    char path[512];
+    const char* candidates[2] = { NULL, NULL };
+    char p1[512], p2[512];
+    snprintf(p1, sizeof p1, "sdmc:/nx2-flow/cache/%s.jpg", tid);
+    snprintf(p2, sizeof p2, SH_CACHE "/icons/%s.jpg", tid);
+    candidates[0] = p1; candidates[1] = p2;
+    for (int i = 0; i < 2; i++) {
+        snprintf(path, sizeof path, "%s", candidates[i]);
+        FILE* f = fopen(path, "rb");
+        if (!f) continue;
+        fseek(f, 0, SEEK_END);
+        long sz = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (sz <= 0 || sz > 2 * 1024 * 1024) { fclose(f); continue; }
+        uint8_t* buf = (uint8_t*)malloc((size_t)sz);
+        if (!buf) { fclose(f); continue; }
+        size_t n = fread(buf, 1, (size_t)sz, f);
+        fclose(f);
+        if (n == (size_t)sz) serve_icon_buf(fd, buf, n);
+        else send_err(fd, 500, "Internal Server Error", "icon read failed");
+        free(buf);
+        return;
+    }
+    send_err(fd, 404, "Not Found", "icon not found");
+}
+
 static void handle_client(int fd)
 {
     char hdr[8192];
@@ -341,6 +462,8 @@ static void handle_client(int fd)
         handle_root(fd);
     } else if (!strcmp(method, "GET") && !strcmp(target, "/api/backups")) {
         handle_backups(fd);
+    } else if (!strcmp(method, "GET") && !strncmp(target, "/icon?", 6)) {
+        handle_icon(fd, target);
     } else if (!strcmp(method, "GET") && !strncmp(target, "/download?", 10)) {
         handle_download(fd, target);
     } else if (!strcmp(method, "POST") && !strncmp(target, "/upload", 7)) {

@@ -18,6 +18,8 @@
   th { color: #93a4bd; font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
   tr:last-child td { border-bottom: 0; }
   .muted { color: #93a4bd; font-size: 12px; }
+  .game { display: flex; align-items: center; gap: 10px; }
+  .game img { width: 40px; height: 40px; border-radius: 9px; object-fit: cover; background: #243149; flex: none; }
   a.btn, button { display: inline-block; border: 0; border-radius: 9px; padding: 9px 13px; font-weight: 600; cursor: pointer; text-decoration: none; font-size: 13px; }
   a.btn, button.primary { background: #7c5cf0; color: #fff; }
   button.secondary { background: #243149; color: #e6edf7; }
@@ -73,7 +75,10 @@ async function refresh() {
       return;
     }
     rows.innerHTML = j.backups.map(b => '<tr>' +
-      '<td><b>' + esc(b.game) + '</b><div class="muted">' + esc(b.source) + '</div></td>' +
+      '<td><div class="game">' +
+      (b.tid ? '<img src="/icon?tid=' + encodeURIComponent(b.tid) + '" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'">' : '') +
+      '<div><b>' + esc(b.game) + '</b><div class="muted">' + esc(b.source) + (b.tid ? ' &middot; ' + esc(b.tid) : '') + '</div></div>' +
+      '</div></td>' +
       '<td>' + esc(b.name) + '</td>' +
       '<td>' + size(b.size) + '</td>' +
       '<td><a class="btn" href="/download?path=' + encodeURIComponent(b.path) + '">Download ZIP</a></td>' +

@@ -14,7 +14,7 @@
 #define SH_ACCOUNT_FILE "sdmc:/switch/SaveHub/account.token"
 #define SH_CP_BACKUPS "sdmc:/switch/Checkpoint/saves"
 
-#define SH_VERSION "0.1.2"
+#define SH_VERSION "0.1.3"
 
 typedef struct {
     char server[256];
